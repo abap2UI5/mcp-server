@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.0 - 2026-12-01
+
 - **Addon BSPs are served as a system serves them, to every browser.**
   `deploy_folder` no longer lists an addon's WAPA pages as skipped: the
   folder becomes a BSP root (`bsp` in the answer names the BSPs and where

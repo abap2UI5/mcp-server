@@ -215,7 +215,9 @@ test(`stdio smoke: initialize, ${TOOL_NAMES.length} tools, a capabilities query`
       const apiAll = JSON.parse((await until((m) => m.id === 10, 15000)).result.content[0].text);
       assert.ok(apiAll.methods.length > 20, 'every method is listed');
       assert.ok(apiAll.constants.some((c) => c.name === 'cs_event'), 'the constant groups are listed');
-      assert.ok(apiAll.methods.some((m) => m.obsolete), 'obsolete methods are marked, not hidden');
+      /* No assertion that an obsolete method is marked: 1.152.0 removed the
+       * last one (_event_client), so the live interface has none. The
+       * marking itself is covered against a fixture in the api tests. */
     }
 
     /* The documentation site, searched from its checkout: a hit must carry
