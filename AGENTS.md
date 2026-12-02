@@ -702,13 +702,13 @@ page in the same commit (and to the profile), and the shape test in
 protocol 2, by the number the response declares** (`PROTOCOLS`,
 `protocolOf` in `lib/snapshot.mjs`): abap2UI5 1.151.0 answers 3 (`VIEWS`,
 `NAV`, `ACTIONS`; the backend states every popup teardown; the timer tick
-marked `TIMER`; the app-driven window), and a real system on an older
+marked `TIMER`), and a real system on an older
 release - the system mode, the VS Code extension's - keeps answering 2
 (`S_ACTION.T_SYSTEM`/`T_CUSTOM`; the client takes popup and popover down on
 an app change) long after a release moves on, so dropping 2 would cut off
 every system that has not upgraded. The fold is one (`viewChanges`,
-`followUpActions`), the request differs only in `TIMER` and the window
-request, and a third number is refused. The client follows the
+`followUpActions`), the request differs only in `TIMER`, and a third
+number is refused. The client follows the
 protocol's frontend rules - the `PROTOCOL` check, `sap-contextid` per
 session, the CSRF token handshake, one roundtrip at a time per session
 (a second `act` with an event queues), the error body verbatim, the
@@ -736,8 +736,8 @@ its own table lacks: the tools need a backend, never the linter.
 `test/fixtures/agent/*.json` are real request/response pairs of
 abap2UI5/samples and samples-controls apps and of abap-cloud-gui's
 report2cloud runtime harness (recorded by driving the client against
-`@abap2ui5/node-runtime`; all on protocol 2 but `agent-p3` and
-`window-agent-p3`, recorded on 1.151.0 from `test/fixtures/agent-app`; the `cgui-*` ones through that harness -
+`@abap2ui5/node-runtime`; all on protocol 2 but `agent-p3`,
+recorded on 1.151.0 from `test/fixtures/agent-app`; the `cgui-*` ones through that harness -
 `cgui-popover-07` with the popups addon, `cgui-f4-06` re-recorded against
 1.149.0 through today's report2ui5 harness and its own value help);
 `test/appclient.test.mjs` replays them and fails
@@ -749,38 +749,23 @@ with UI5's JSONModel path semantics (`selectedContexts[0]/sPath` is `null`
 there, so it is `null` here) - and refused naming `args[i]` everywhere else;
 docs/agent-snapshot.md "Row event parameters" is the list.
 
-**Windowed tables** (`window_bind_tab`; protocol
-`spec/windowed-tables.md`, normative) are the one place the client sends a
-request no view wire names: the model holds the rows the app loaded and
-`MODEL.__WINDOW.<path>` the state, the snapshot adds `total` and `window`
-to such a table (`windowStateOf` in `lib/snapshot.mjs`; an absent `TOTAL` is
-0 - the backend leaves initial values out), and `app_act { window }` sends
-`___ZZZ_WIN`. The app-driven window of protocol 3 (1.151.0 on; a state
-with `EVENT`) takes `[path, event, "MORE", skip, top]` and `[path, event,
-"SORT"|"FILTER", "0", top, sorters, filter groups]` - both parts always, so
-**the client keeps the list's order per table** (`session.orders`, set when
-a `SORT`/`FILTER` lands, dropped with a view displayed anew), as the list
-binding keeps its sorters and filters; the window of 1.149.0 and 1.150.0
-(no `EVENT`, protocol 2) takes `[path, count]`, `[path, count, sort]` or
-`[path, count, "", filter]` - exactly as `core/WindowModel.js` `_z2ui5Send`
-builds them in each release (`appWindowRequest`, `appDriven`) -
-validated first (`windowPlan` in `lib/appclient.mjs`: a column the rows do
-not have, an operator outside `FilterOperator`, a count that is no positive
-integer are refused, nothing sent). A `BINDING_CALL` sort or filter wire on
-such a table is the action `@BINDING_CALL` and sends what the list binding
-sends for it (`bindingCallPlan`). Edits stay `__delta` POSITIONS in the
-order held - the backend maps them to its rows; never send the table whole
-or the `__WINDOW` key. A table behind a data reference is the model node
-`/<attr>/*`, and its delta goes on that node (`{ ATTR: { "*": { __delta } } }`,
-`buildDelta` as `core/Lib.js` `buildDeltaFromPaths` since abap2UI5 #3026) -
-shipped whole, a windowed one's edit is dropped. The rule to keep: the
-request is the one the frontend of the backend's release sends - on
-protocol 2 the client named only the part of the order it was asked to set
-(the backend kept the order); on protocol 3 the order is the client's and
-travels whole. `test/fixtures/agent/window-agent.json` is recorded against
-1.149.0, `window-agent-p3.json` against 1.151.0, from
-`test/fixtures/agent-app/zcl_agent_mcp_window` (30 rows, a window of 5 -
-since 1.151.0 an app that loads, sorts and filters its rows itself).
+**Windowed tables are gone - do not bring them back.** abap2UI5 removed
+`z2ui5_if_client~window_bind_tab( )` after 1.152.0 (abap2UI5 #3160) and the
+protocol dropped the chapter (revision 0.11), so the client lost what it
+had for them from 1.149.0 on: `app_act { window }`, the reserved event
+`___ZZZ_WIN`, the snapshot's `total` and `window` on a table, the
+`@BINDING_CALL` action and the per-table order it kept. What stays is one
+rule: a backend of 1.149.0 to 1.152.0 still sends `MODEL.__WINDOW.<path>`,
+and that is a model key no control binds - kept as model data, described
+nowhere, never sent back, and such a table is the rows the response
+carried. `test/fixtures/agent/cgui-f4-06.json` is the recorded proof (its
+value help was bound with `window_bind_tab( )` on 1.149.0; the fixture is
+as recorded, and `test/snapshot.test.mjs` / `test/appclient.test.mjs`
+assert the key is ignored). A `BINDING_CALL` sort or filter is a note in
+`unsupported` again, like every frontend-only wire. A table behind a data
+reference is still the model node `/<attr>/*`, and its delta goes on that
+node (`{ ATTR: { "*": { __delta } } }`, `buildDelta` as `core/Lib.js`
+`buildDeltaFromPaths` since abap2UI5 #3026).
 
 ### The screen in the chat — `lib/mcp-app.mjs`, `lib/adaptive-card.mjs`
 
@@ -1517,9 +1502,8 @@ a minute) and skipped by itself even then when the registry or GitHub
 cannot be reached and with `A2UI5_MCP_SKIP_NETWORK_TESTS=1`.
 `test/agent-integration.test.mjs` sits behind the same gate: it builds `test/fixtures/agent-app/zcl_agent_mcp`
 (a form, a table with a row action and selection, a popup) and
-`zcl_agent_mcp_pick` (a SelectDialog value help, a MessagePopover) and
-`zcl_agent_mcp_window` (a windowed table - it needs a runtime from 1.149.0
-on) on the published package and operates it through `lib/appclient.mjs` and through the server's
+`zcl_agent_mcp_pick` (a SelectDialog value help, a MessagePopover) on the
+published package and operates it through `lib/appclient.mjs` and through the server's
 app tools over stdio (about 25 s). The agent snapshot's pure halves are
 `test/snapshot.test.mjs` (the parsers, the slot bookkeeping, the snapshot on
 the recorded sample sessions of `test/fixtures/agent/`, the contract shape)
