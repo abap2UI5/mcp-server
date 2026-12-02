@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Breaking: windowed tables are removed.** abap2UI5 removed
+  `z2ui5_if_client~window_bind_tab( )` after 1.152.0 (abap2UI5 #3160) - no
+  backend on its `main` sends `MODEL.__WINDOW` or answers the reserved
+  event `___ZZZ_WIN` any more - and the protocol drops the chapter and the
+  snapshot extension (revision 0.11). The agent client follows:
+  - `app_act` takes no `window` any more (the sandbox's and the system
+    mode's): there is no window request, no sort or filter over rows the
+    backend holds. An agent that sent `window` now sends an argument the
+    tool does not know.
+  - a table's snapshot carries no `total` and no `window` (and no
+    `window.more`): `rowCount` is the rows the model holds and `truncated`
+    is `rowCount > rows.length`, nothing else.
+  - the action `@BINDING_CALL` is gone: a `BINDING_CALL` sort or filter
+    wire is listed in `unsupported` as a frontend action that runs in the
+    browser only, like every other `.eF(...)` wire.
+  - the MCP Apps page has no "More rows" button, and `buildActCall` takes
+    no `window`.
+  - `lib/snapshot.mjs` no longer exports `WINDOW_KEY`, `WINDOW_EVENT`,
+    `windowStateOf`, `nextWindowCount` and `BINDING_CALL_EVENT`.
+  - **An older backend keeps working.** `MODEL.__WINDOW` of abap2UI5
+    1.149.0 to 1.152.0 is a model key no control binds: it is ignored, the
+    table is the rows the response carried, and nothing is sent back. Its
+    remaining rows cannot be loaded through this client - upgrade the
+    backend, where the app pages its rows with an event of its own.
+  - Gone with it: the fixtures `window-agent` and `window-agent-p3` and
+    the fixture app `zcl_agent_mcp_window`; `cgui-f4-06` (recorded on
+    1.149.0, its value help bound with `window_bind_tab( )`) stays as
+    recorded and is now the test that the key is ignored.
+
 ## 1.5.0 - 2026-12-01
 
 - **Addon BSPs are served as a system serves them, to every browser.**

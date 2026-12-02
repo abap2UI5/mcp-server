@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { scalesLinearly } from './helpers/timing.mjs';
 import { parseViewXml, parseBinding, evalExpression, parseWire, describeArg, controlName } from '../lib/viewxml.mjs';
 import {
-  buildSnapshot, analyzeScreen, applyResponse, emptyState, nameOfPath, FRONTEND_EVENTS, SNAPSHOT_VERSION, BINDING_CALL_EVENT,
-  windowStateOf, nextWindowCount, protocolOf, viewChanges, followUpActions, MAX_VIEW_DEPTH,
+  buildSnapshot, analyzeScreen, applyResponse, emptyState, nameOfPath, FRONTEND_EVENTS, SNAPSHOT_VERSION,
+  protocolOf, viewChanges, followUpActions, MAX_VIEW_DEPTH,
 } from '../lib/snapshot.mjs';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'agent');
@@ -255,7 +255,7 @@ const FIELD_KEYS = ['id', 'path', 'name', 'label', 'control', 'kind', 'value', '
 const ACTION_KEYS = ['id', 'event', 'args', 'label', 'control', 'trigger', 'enabled', 'scope', 'layer'];
 const TABLE_KEYS = ['id', 'path', 'name', 'label', 'control', 'columns', 'rowCount', 'rows', 'truncated', 'selectionMode', 'editableCells', 'layer'];
 // the required keys and, where they are set, the optional ones - in this order
-const TABLE_ORDER = ['id', 'path', 'name', 'label', 'control', 'columns', 'rowCount', 'total', 'rows', 'truncated', 'selectionMode', 'editableCells', 'layer', 'selectionField', 'window'];
+const TABLE_ORDER = ['id', 'path', 'name', 'label', 'control', 'columns', 'rowCount', 'rows', 'truncated', 'selectionMode', 'editableCells', 'layer', 'selectionField'];
 // type, text and source always; the others optional, in this order
 const MESSAGE_KEYS = ['type', 'text', 'source', 'field', 'subtitle', 'description'];
 
@@ -280,13 +280,6 @@ test('every fixture snapshot has exactly the contract\'s shape (Contract B, snap
     for (const t of s.tables) {
       assert.deepEqual(Object.keys(t), TABLE_ORDER.filter((k) => TABLE_KEYS.includes(k) || k in t), `${where}table ${t.id}`);
       assert.ok(['None', 'Single', 'Multi'].includes(t.selectionMode));
-      // a windowed table carries both window keys, any other table neither
-      assert.equal('total' in t, 'window' in t, `${where}table ${t.id}: total and window together`);
-      if (t.window) {
-        assert.ok(Number.isInteger(t.total) && t.total >= t.rowCount, `${where}total counts at least the rows held`);
-        assert.deepEqual(Object.keys(t.window), ['size', 'more'].filter((k) => k in t.window), `${where}window keys`);
-        assert.equal('more' in t.window, t.rowCount < t.total, `${where}more exactly while rows are not held`);
-      }
     }
     for (const m of s.messages) {
       assert.ok(['success', 'info', 'warning', 'error'].includes(m.type), `${where}${m.type}`);
@@ -493,7 +486,7 @@ test('SelectDialog (samples-controls 623): its items are a table, confirm is the
   assert.equal(back.fields[0].value, 'Notebook Basic 17', 'the title of the picked row');
 });
 
-test('TableSelectDialog (abap-cloud-gui F4, its own value help): cells and column headers, ZZSELKZ the selection field, windowed behind a data reference', () => {
+test('TableSelectDialog (abap-cloud-gui F4, its own value help): cells and column headers, ZZSELKZ the selection field, a table behind a data reference', () => {
   const s = snapOf('cgui-f4-06', 3);
   assert.equal(s.app, 'Z2UI5_CL_CGUI_SELECT');
   assert.equal(s.layer, 'popup');
@@ -506,9 +499,12 @@ test('TableSelectDialog (abap-cloud-gui F4, its own value help): cells and colum
   assert.equal(t.selectionMode, 'Single');
   assert.equal(t.selectionField, 'ZZSELKZ');
   assert.deepEqual(t.editableCells, ['ZZSELKZ']);
-  // window_bind_tab( ) over the data reference: the state at /__WINDOW/MR_VIEW/*
-  assert.equal(t.total, 3);
-  assert.deepEqual(t.window, { size: 100 });
+  // recorded on 1.149.0, where this value help was bound with window_bind_tab( ):
+  // the response carries /__WINDOW/MR_VIEW/* - a model key no control binds,
+  // ignored like any other (windowed tables left abap2UI5 after 1.152.0)
+  assert.deepEqual(fixture('cgui-f4-06').steps[2].exchange.response.MODEL.__WINDOW, { MR_VIEW: { '*': { TOTAL: 3, COUNT: 3, SIZE: 100 } } });
+  assert.ok(!('total' in t) && !('window' in t));
+  assert.deepEqual([t.rowCount, t.truncated], [3, false]);
   assert.deepEqual(s.actions.map((a) => `${a.event}:${a.scope}:${JSON.stringify(a.args)}`), [
     'CGUI_SEL_SEARCH:screen:["$parameters:value"]',
     'CGUI_SEL_CONFIRM:row:["$expr:${$parameters>/selectedItem} ? ${$parameters>/selectedItem}.getBindingContext().getPath() : \'\'"]',
@@ -780,68 +776,18 @@ test('a view nested 5000 levels deep is described down to MAX_VIEW_DEPTH, the re
   assert.deepEqual(shallow.unsupported, []);
 });
 
-// ---------------------------------------------------- windowed tables ----
+// ------------------------------------ a model key of an older backend ----
 
-test('windowStateOf reads /__WINDOW/<path>: an initial TOTAL or COUNT the backend leaves out is 0, no state is no window', () => {
-  assert.deepEqual(windowStateOf({ __WINDOW: { T: { TOTAL: 12, COUNT: 4, SIZE: 4 } } }, '/T'), { total: 12, count: 4, size: 4, event: '' });
-  assert.deepEqual(windowStateOf({ __WINDOW: { S: { T: { TOTAL: 3, COUNT: 3, SIZE: 100 } } } }, '/S/T'), { total: 3, count: 3, size: 100, event: '' }, 'a table in a structure');
-  assert.deepEqual(windowStateOf({ __WINDOW: { MR_TAB: { '*': { TOTAL: 2, COUNT: 2, SIZE: 1 } } } }, '/MR_TAB/*'), { total: 2, count: 2, size: 1, event: '' }, 'behind a data reference');
-  assert.deepEqual(windowStateOf({ __WINDOW: { T: { SIZE: 5 } } }, '/T'), { total: 0, count: 0, size: 5, event: '' }, 'a filter that lets nothing through (recorded on 1.149.0)');
-  assert.deepEqual(windowStateOf({ __WINDOW: { T: { TOTAL: 12, COUNT: 4, SIZE: 4, EVENT: 'ROWS' } } }, '/T'), { total: 12, count: 4, size: 4, event: 'ROWS' }, 'the app-driven window of protocol 3 names its event');
-  assert.equal(windowStateOf({ T: [] }, '/T'), null);
-  assert.equal(windowStateOf({ __WINDOW: { T: [1] } }, '/T'), null);
-  assert.equal(windowStateOf({ __WINDOW: { T: { TOTAL: 'x' } } }, '/T'), null);
-  assert.equal(windowStateOf({ __WINDOW: { T: { TOTAL: 1 } } }, 'T'), null, 'a relative path is no window (WindowModel windowName)');
-});
-
-test('nextWindowCount asks for whole windows, as the UI5 list binding does (_z2ui5Ensure), never past TOTAL', () => {
-  assert.equal(nextWindowCount(4, { size: 4, total: 12 }), 8);
-  assert.equal(nextWindowCount(10, { size: 4, total: 12 }), 12);
-  assert.equal(nextWindowCount(10, { size: 4, total: 30 }), 12);
-  assert.equal(nextWindowCount(0, { size: 100, total: 3 }), 3);
-});
-
-test('a windowed table (window-agent, 1.149.0): rowCount the rows held, total, truncated, and a `more` naming the call', () => {
-  const s = snapOf('window-agent', 1);
-  const [t] = s.tables;
-  assert.deepEqual([t.id, t.path, t.rowCount, t.total, t.truncated, t.rows.length], ['t1', '/ROWS', 5, 30, true, 5]);
-  assert.deepEqual(t.columns.map((c) => c.name), ['ID', 'TITLE', 'STATUS', 'DUE', 'QTY', 'CHECKED', 'COL7']);
-  assert.deepEqual(t.editableCells, ['QTY', 'CHECKED']);
-  assert.equal(t.window.size, 5);
-  assert.match(t.window.more, /^5 of 30 rows held - app_act \{ session, window: \{ table: "t1" \} \} loads rows 6-10;/);
-  assert.ok(!Object.keys(s).includes('__WINDOW') && !t.columns.some((c) => c.name === '__WINDOW'));
-  assert.deepEqual(snapOf('window-agent', 2).tables[0].rows.map((r) => r.ID), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 'the next window adopted');
-  const filtered = snapOf('window-agent', 3).tables[0];
-  assert.deepEqual([filtered.rowCount, filtered.total], [5, 10], 'TOTAL counts the rows the filter lets through');
-  assert.deepEqual(filtered.rows.map((r) => `${r.ID}:${r.STATUS}:${r.DUE}`), ['7:OPEN:2026-03-22', '19:OPEN:2026-03-22', '10:OPEN:2026-03-15', '22:OPEN:2026-03-15', '1:OPEN:2026-03-08']);
-  const all = snapOf('window-agent', 7, { maxRows: 50 }).tables[0];
-  assert.deepEqual([all.rowCount, all.total, all.truncated, all.rows.length], [12, 30, true, 12]);
-  // every row held: not truncated, and no `more`
-  const st = applyResponse(emptyState(), fixture('window-agent').steps[0].exchange.response);
-  st.models.MAIN.data.__WINDOW.ROWS = { TOTAL: 5, COUNT: 5, SIZE: 5 };
-  const whole = buildSnapshot({ state: st }).tables[0];
-  assert.deepEqual([whole.rowCount, whole.total, whole.truncated, whole.window], [5, 5, false, { size: 5 }]);
-});
-
-test('BINDING_CALL sort/filter on a windowed list is an action (@BINDING_CALL); on a plain list it stays browser-only', () => {
-  const s = snapOf('window-agent', 1);
-  assert.deepEqual(s.actions.map((a) => `${a.id}:${a.event}:${a.label}`), ['a1:CHECK:Check', `a2:${BINDING_CALL_EVENT}:Sort by quantity`, `a3:${BINDING_CALL_EVENT}:Only open`, 'a4:OPEN:Open']);
-  assert.deepEqual(s.actions[1].args, ['orders', 'items', 'sort', 'QTY', 'X']);
-  assert.deepEqual(s.actions[2].args, ['orders', 'items', 'filter', 'STATUS', 'EQ', 'OPEN']);
-  assert.deepEqual(s.unsupported, []);
-  // the same view over a table without a window state: the plain JSON binding sorts in the browser
-  const st = applyResponse(emptyState(), fixture('window-agent').steps[0].exchange.response);
-  delete st.models.MAIN.data.__WINDOW;
-  const plain = buildSnapshot({ state: st });
-  assert.ok(!plain.actions.some((a) => a.event === BINDING_CALL_EVENT));
-  assert.ok(!('window' in plain.tables[0]) && !('total' in plain.tables[0]));
-  assert.equal(plain.unsupported.filter((u) => /^frontend action BINDING_CALL/.test(u)).length, 2, JSON.stringify(plain.unsupported));
-  // a BINDING_CALL naming no control of the view, or a method other than sort/filter, is no window request either
-  const xml = '<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page><Button text="x" press=".eF(\'BINDING_CALL\', \'nope\', \'items\', \'sort\', \'A\')"/>'
-    + '<Button text="y" press=".eF(\'BINDING_CALL\', \'t\', \'items\', \'refresh\')"/>'
+test('MODEL.__WINDOW of a backend up to 1.152.0 is ignored like any attribute no control binds; BINDING_CALL runs in the browser only', () => {
+  const xml = '<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page><Button text="Sort" press=".eF(\'BINDING_CALL\', \'t\', \'items\', \'sort\', \'A\')"/>'
+    + '<Button text="Check" press=".eB([\'CHECK\'])"/>'
     + '<Table id="t" items="{/T}"><columns><Column/></columns><items><ColumnListItem><cells><Text text="{A}"/></cells></ColumnListItem></items></Table></Page></mvc:View>';
-  const odd = buildSnapshot({ response: { S_FRONT: { ID: 'X', APP: 'Z', S_ACTION: { T_SYSTEM: [['VIEW_SLOTS', 'display', 'MAIN', xml]] } }, MODEL: { T: [{ A: 1 }], __WINDOW: { T: { TOTAL: 9, COUNT: 1, SIZE: 1 } } } } });
-  assert.equal(odd.actions.length, 0);
-  assert.equal(odd.unsupported.length, 2);
-  assert.equal(odd.tables[0].total, 9);
+  const s = buildSnapshot({ response: { S_FRONT: { ID: 'X', APP: 'Z', S_ACTION: { T_SYSTEM: [['VIEW_SLOTS', 'display', 'MAIN', xml]] } }, MODEL: { T: [{ A: 1 }, { A: 2 }], __WINDOW: { T: { TOTAL: 9, COUNT: 2, SIZE: 2, EVENT: 'ROWS' } } } } });
+  const [t] = s.tables;
+  assert.deepEqual(Object.keys(t), TABLE_KEYS, 'no total, no window');
+  assert.deepEqual([t.rowCount, t.truncated, t.rows.map((r) => r.A)], [2, false, [1, 2]], 'the rows the model holds are the table');
+  assert.deepEqual(s.actions.map((a) => a.event), ['CHECK']);
+  assert.equal(s.unsupported.length, 1);
+  assert.match(s.unsupported[0], /^frontend action BINDING_CALL\("t", "items", "sort", "A"\) on Button "Sort" \(main\) - runs in the browser only$/);
+  assert.ok(!JSON.stringify(s).includes('__WINDOW'));
 });
