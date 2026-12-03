@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The BSP sibling the server looks for beside itself is
+  `customer-frontend-extension`, the name of abap2UI5-addons'
+  `custom-controls-customer` since 2026-12-03; a checkout still under the
+  old name is found too.
 - **Breaking: windowed tables are removed.** abap2UI5 removed
   `z2ui5_if_client~window_bind_tab( )` after 1.152.0 (abap2UI5 #3160) - no
   backend on its `main` sends `MODEL.__WINDOW` or answers the reserved
