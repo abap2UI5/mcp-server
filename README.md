@@ -737,7 +737,7 @@ duplicates none of their content:
   addon's abapGit BSP files in a local checkout: the directories in
   `A2UI5_MCP_BSP_DIRS` (separated like `PATH`) when it is set, else the
   directory the server runs in and a `custom-controls` or
-  `custom-controls-customer` checkout beside the server. A file nobody
+  `customer-frontend-extension` checkout beside the server. A file nobody
   carries is reported in `errors` with that remedy.
 - **Chromium:** `A2UI5_MCP_CHROMIUM` (or `CHROMIUM_BIN`, which the linter
   reads too) names the executable; otherwise the Playwright-managed browser

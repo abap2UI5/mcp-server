@@ -73,7 +73,7 @@ default 64, 0 = off, `ui5RouteHandler` below), `A2UI5_MCP_BSP_DIRS` (the directo
 WAPA files `run_app` and `interact_app` serve for `/sap/bc/ui5_ui5/sap/<bsp>/`
 - the controls of an addon such as custom-controls, which the backend does not
 serve; authoritative when set, else the working directory and a
-`custom-controls`/`custom-controls-customer` sibling, `lib/bsp.mjs`),
+`custom-controls`/`customer-frontend-extension` sibling, `lib/bsp.mjs`),
 `A2UI5_MCP_RENDER_PAGES` (the
 pages of `validate_view`'s warm render gate - concurrent calls queue on the
 pool; default 2, 1 to 8, `renderPages` in `lib/renderer.mjs`),
