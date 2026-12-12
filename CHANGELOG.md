@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- **The unit runner goes on after a failing test, names the ABAP line, and
+  runs one method.** The runner the transpiler generates has no `try`: its
+  first failure ended the run, every test after it went unreported (the
+  VS Code extension showed them as not run), and the failure carried only
+  positions in generated `.mjs` files. `run_unit_tests` and `abap2ui5-unit`
+  now run a copy whose method and class loops catch, report and carry on
+  (teardown still runs after a failing test); a runner of a shape it does
+  not know runs as generated and says `keepGoing: false`. New, beside the
+  unchanged fields: `status` on each entry of `tests` (passed, failed,
+  skipped), `failures` (every failure in run order, each with `error`,
+  `fixture`/`before` for a failing class_setup, constructor or setup, and
+  `file` + `line`: the first line of the statement in the test include it
+  failed on - for an assertion, the `cl_abap_unit_assert` call - read off
+  the stack through the build's source maps), `passed`, `keepGoing`, and
+  `failuresCut` when a long red run does not fit one answer. `failed` is
+  the first failure, as before, now with `file`/`line`; `tests` keeps every
+  failing method but that first one out, so a reader that takes each entry
+  other than `failed` as passed stays right. One method: `run_unit_tests`
+  `method` (with `class_name`), `abap2ui5-unit --class <c> --method <m>`
+  (`test_x` or `ltcl_y->test_x`). In `abap2ui5-unit --json` each class has
+  its own first failure as `failed` and its `failures`; `notRun` only
+  appears when the runner could not be made to go on.
+- **`validate_view` and `fix_view` ask the client for its workspace
+  roots.** Without a `project_dir` the lint config came from the directory
+  the server was started in, else from the samples-controls corpus - and a
+  client that starts its servers elsewhere had the agent's findings judged
+  by another repository's `abap2ui5lint.jsonc`. A client that declares the
+  MCP `roots` capability is now asked (`roots/list`): the first `file://`
+  root that holds an `abap2ui5lint.jsonc`, else the first root, decides -
+  its config or none, like a named `project_dir`. The order is
+  `project_dir`, roots, working directory, corpus. The answer is kept until
+  `notifications/roots/list_changed` (or 30 s for a client that announces
+  no changes); a client without roots is not asked, and an error or a
+  timeout (3 s, retried after a minute) falls through to the working
+  directory - roots never fail a call. Both tools (and `verify_app`'s
+  validate stage) now answer `configFrom` (`project_dir`, `roots`, `cwd` or
+  `corpus`) beside `config`. `lib/roots.mjs`; `lintConfigOf` in
+  `lib/repos.mjs`.
 - The BSP sibling the server looks for beside itself is
   `customer-frontend-extension`, the name of abap2UI5-addons'
   `custom-controls-customer` since 2026-12-03; a checkout still under the

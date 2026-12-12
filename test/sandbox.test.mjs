@@ -344,6 +344,40 @@ test('filteredRunner narrows the generated runner to the named objects, or refus
   assert.equal(filteredRunner('for (const x of getData()) {', ['zcl_a']), null);
 });
 
+test('abap2ui5-unit: --method needs one --class; the summary lists every failure with its line', () => {
+  const opts = parseArgs(['src', '--class', 'zcl_a', '--method', 'ltcl->test_x']);
+  assert.equal(opts.method, 'ltcl->test_x');
+  assert.throws(() => parseArgs(['src', '--method', 'test_x']), /--method needs exactly one --class/);
+  assert.throws(() => parseArgs(['src', '--class', 'zcl_a', '--class', 'zcl_b', '--method', 'test_x']), /exactly one --class/);
+  assert.throws(() => parseArgs(['src', '--class', 'zcl_a', '--method', 'a b']), /method must be a test method's name/);
+  assert.throws(() => parseArgs(['--class', 'zcl_a', '--method', 'x', '--method', 'y']), /give it once/);
+
+  const md = renderSummary({
+    framework: '1.152.0',
+    mode: 'npm',
+    results: [{
+      cls: 'zcl_a',
+      testclasses: true,
+      tests: [
+        { localClass: 'ltcl', method: 'first', status: 'failed' },
+        { localClass: 'ltcl', method: 'second', status: 'passed' },
+      ],
+      failed: { object: 'ZCL_A', localClass: 'ltcl', method: 'first', error: 'Error: one', file: 'zcl_a.clas.testclasses.abap', line: 15 },
+      failures: [
+        { object: 'ZCL_A', localClass: 'ltcl', method: 'first', error: 'Error: one', file: 'zcl_a.clas.testclasses.abap', line: 15 },
+        { object: 'ZCL_A', localClass: 'ltcl', method: 'third', error: 'Error: three', file: 'zcl_a.clas.testclasses.abap', line: 29 },
+        { object: 'ZCL_A', localClass: 'ltcl', method: 'setup', fixture: true, before: 'fourth', error: 'Error: four' },
+      ],
+    }],
+  });
+  assert.match(md, /- \*\*FAIL\*\*  ZCL_A ltcl->first \(zcl_a\.clas\.testclasses\.abap:15\)/);
+  assert.match(md, /- ok  ZCL_A ltcl->second/);
+  assert.match(md, /- \*\*FAIL\*\*  ZCL_A ltcl->third \(zcl_a\.clas\.testclasses\.abap:29\)/, 'a failure kept out of tests is listed too');
+  assert.match(md, /- \*\*FAIL\*\*  ZCL_A ltcl->setup \(the test class's setup, before fourth ran\)/);
+  assert.match(md, /Error: one[\s\S]*Error: three[\s\S]*Error: four/, 'every error, in run order');
+  assert.match(md, /3 test method\(s\) ran, 1 class\(es\) failing/);
+});
+
 /* The incremental build copied the sandbox into node/downport and never took
  * anything back out: a removed app stayed there (build_backend kept
  * transpiling it, or kept failing on it), a redeploy without testclasses left
@@ -735,7 +769,7 @@ fs.appendFileSync('inputs.log', fs.readdirSync(down).filter((f) => !f.startsWith
   fs.writeFileSync(path.join(src, 'zcl_proj_helper.clas.abap'), 'CLASS zcl_proj_helper DEFINITION PUBLIC. ENDCLASS.');
   fs.writeFileSync(path.join(src, 'zcl_proj_helper.clas.testclasses.abap'), `${TESTS} " FAIL`);
   fs.writeFileSync(path.join(src, 'zif_proj_thing.intf.abap'), 'INTERFACE zif_proj_thing PUBLIC. ENDINTERFACE.');
-  // after the failing class in the runner's order: never reached
+  // after the failing class in the runner's order: it used to be never reached
   fs.writeFileSync(path.join(src, 'zcl_proj_zlast.clas.abap'), 'CLASS zcl_proj_zlast DEFINITION PUBLIC. ENDCLASS.');
   fs.writeFileSync(path.join(src, 'zcl_proj_zlast.clas.testclasses.abap'), TESTS);
   const box = sandbox().dir;
@@ -753,8 +787,11 @@ fs.appendFileSync('inputs.log', fs.readdirSync(down).filter((f) => !f.startsWith
   assert.equal(byClass.zcl_proj_helper.failed.object, 'ZCL_PROJ_HELPER');
   assert.equal(byClass.zcl_proj_app.failed, null);
   assert.equal(byClass.zcl_proj_app.notRun, undefined, 'it ran, before the failure');
-  assert.deepEqual(byClass.zcl_proj_zlast.tests, []);
-  assert.match(byClass.zcl_proj_zlast.notRun, /the runner stops at the first failure \(ZCL_PROJ_HELPER\)/);
+  // the runner goes on after a failing test: the class after it runs and passes
+  assert.deepEqual(byClass.zcl_proj_zlast.tests.map((x) => `${x.method} ${x.status}`), ['check passed']);
+  assert.equal(byClass.zcl_proj_zlast.notRun, undefined);
+  assert.equal(byClass.zcl_proj_zlast.failed, null);
+  assert.deepEqual(byClass.zcl_proj_helper.failures.map((f) => f.method), ['check']);
   assert.equal(res.status, 1, res.stderr);
   assert.deepEqual(fs.readdirSync(box).sort(), before, 'the session\'s app stays, the project\'s files are gone');
   assert.ok(!fs.readdirSync(path.join(a2, 'node/downport')).some((f) => f.startsWith('zcl_proj_') || f.startsWith('zif_proj_')), 'no copy of the project left in node/downport');

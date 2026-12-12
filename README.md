@@ -269,6 +269,16 @@ runs the test classes `deploy_app` wrote beside the app (a local
 `z2ui5_if_client` double, see the app guide's chapter 9) in the open-abap
 runtime and answers with assertions.
 
+`validate_view` and `fix_view` judge a source by a project's
+`abap2ui5lint.jsonc`, found in this order: the `project_dir` the call names;
+the client's workspace root, when the client supports MCP roots (the first
+`file://` root that holds an `abap2ui5lint.jsonc`, else the first root - its
+config or none, never another repository's); the directory the server was
+started in; the samples-controls corpus. The roots are asked for once and
+again after the client announces a change; a client without roots, an error
+or a timeout falls through to the working directory and never fails the
+call. The answer names the file (`config`) and what chose it (`configFrom`).
+
 `scaffold_app` and `add_agent_setup` both execute app-template's own
 `template.json`, for the two kinds of project. `scaffold_app` hands back a
 whole NEW project, app class included, and writes nothing. `add_agent_setup`
@@ -617,8 +627,11 @@ Every class and interface under `paths` is deployed with all of its files
 (an app or not; test and local-class includes too), and every test include
 runs. On the package the run uses a sandbox and a build of its own, so an
 MCP session's apps on the same machine are neither part of it nor touched by
-it. The result is the job's verdict plus a step summary naming every test
-method and the first failure; an object that cannot be deployed (a
+it. A failing test does not stop the run: the result is the job's verdict
+plus a step summary naming every test method and every failure, each with
+the line of the test include it failed on where the build's source maps
+say (`--json`: per class `tests`, `failed` - its first failure - and
+`failures`); `--class <name> --method <test method>` runs one method. An object that cannot be deployed (a
 namespaced name) fails the run rather than leaving its tests out. [app-template](https://github.com/abap2UI5/app-template)
 ships the job in its `check.yml` and the command as `npm run test:unit`. What
 the runner cannot see is what the open-abap runtime cannot model (see

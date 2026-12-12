@@ -59,6 +59,7 @@ import { scaffold, readSpec, validClassName, classNameRule, templateFiles, SPEC_
 import { agentTargetProblem, planAgentSetup, writePlan, pinProblems, pinWarning, agentSetupNextSteps } from './lib/agent-setup.mjs';
 import { fixSource } from './lib/fixview.mjs';
 import { lintOptionsFor } from './lib/lintopts.mjs';
+import { createRootsTracker } from './lib/roots.mjs';
 import { withRenderFallback, renderSkippedNote, warmThenCold, validateHint, bySeverity } from './lib/validate.mjs';
 import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer, IMAGE_BUDGET } from './lib/budget.mjs';
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
@@ -103,6 +104,7 @@ import {
   runApp,
   interactApp,
   runUnitTests,
+  methodSelector,
   sandbox,
   setupStatus,
   killChildren,
@@ -1347,7 +1349,7 @@ async function handle(name, args = {}, ctx = {}) {
        * config semantics. No internal file paths, no re-derived logic. */
       const lib = await importViewCheck('.');
       const { severityOf, severityRank, SEVERITIES } = await importViewCheck('./findings');
-      const { opt, configFile } = await lintOptionsFor(args);
+      const { opt, configFile, configFrom } = await lintOptionsFor(args, { roots: ctx.roots });
 
       /* Progress when the client asked for it: the linter's checkFiles emits
        * { phase, done, total } through onProgress. Feature-detected by
@@ -1442,6 +1444,7 @@ async function handle(name, args = {}, ctx = {}) {
         notes: result.notes,
         ...(renderSkipped ? { renderSkipped } : {}),
         config: configFile || undefined,
+        ...(configFrom ? { configFrom } : {}),
         hint: validateHint(counts, findings),
       });
     }
@@ -1463,7 +1466,7 @@ async function handle(name, args = {}, ctx = {}) {
         return toolError('this linter checkout is too old for fix_view — ./fix exports no applyFixes; '
           + 'update it (git pull). validate_view keeps working on this checkout.');
       }
-      const { opt, configFile } = await lintOptionsFor(args, { forceNoRender: true });
+      const { opt, configFile, configFrom } = await lintOptionsFor(args, { forceNoRender: true, roots: ctx.roots });
       const res = await fixSource({
         checkFiles: lib.checkFiles,
         applyFixes: fixLib.applyFixes,
@@ -1486,6 +1489,7 @@ async function handle(name, args = {}, ctx = {}) {
         remaining,
         ...(remainingFit.cut ? { remainingCut: `${remainingFit.cut} more remaining finding(s) did not fit one answer - validate_view the corrected source for them` } : {}),
         config: configFile || undefined,
+        ...(configFrom ? { configFrom } : {}),
         source: res.source,
         note: res.applied
           ? 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make'
@@ -2027,6 +2031,20 @@ async function handle(name, args = {}, ctx = {}) {
       }
     }
     case 'run_unit_tests': {
+      /* What a red run asks of the agent: the first failure named when it
+       * was a fixture (no test method of that class could run), and on the
+       * runner that goes on, where every failure is. */
+      const unitHint = (r) => {
+        if (!r.failed) return 'the runner failed before or outside a test - the error is what it printed';
+        const fixture = r.failed.fixture ? `${r.failed.object}'s test class failed in its ${r.failed.method}, before the test method it prepares ran` : '';
+        if (!r.keepGoing) {
+          return fixture
+            ? `${fixture} - that stops the runner too; fix it, deploy, build, run again`
+            : 'the first failing test stops the runner (this runner could not be made to go on); fix it, deploy, build, run again';
+        }
+        const n = Array.isArray(r.failures) ? r.failures.length : 1;
+        return `${fixture ? `${fixture}. ` : ''}${n} failure(s) in all - \`failures\` has each with its error and, where the build has source maps, the \`line\` of the test include it failed on; every other test still ran. Fix them, deploy, build, run again (class_name with method reruns one test)`;
+      };
       const miss = missingBackend();
       if (miss) return miss;
       const report = progressReporter(ctx);
@@ -2036,7 +2054,11 @@ async function handle(name, args = {}, ctx = {}) {
       const everything = 'to run every deployed app\'s tests (on a framework checkout: the whole transpiled tree, which takes minutes)';
       const className = optionalName(args.class_name, { name: 'class_name', absent: everything });
       const classNames = args.class_names === undefined || args.class_names === null ? undefined : stringArray(args.class_names, { name: 'class_names', example: '["zcl_my_app", "zcl_my_other_app"]' });
-      const ran = await runUnitTests({ className, classNames, signal: ctx.signal, onLine: report });
+      /* One test method: of one class (runUnitTests refuses it beside
+       * class_names or without a class, by name) */
+      const method = args.method === undefined || args.method === null ? null : methodSelector(args.method);
+      if (method && !className) return toolError('method runs one test method of one class - pass class_name with it');
+      const ran = await runUnitTests({ className, classNames, method: args.method || null, signal: ctx.signal, onLine: report });
       if (ran.aborted || ran.timedOut) return toolError(ran.error);
       /* Past the budget the tests are counted per object (lib/budget.mjs) -
        * measured as text() writes the answer, indented: the compact size it
@@ -2046,6 +2068,12 @@ async function handle(name, args = {}, ctx = {}) {
        * class_setup that threw prints none either, and that hint sent an
        * agent to redeploy tests that were there all along. A run counted
        * per object has tests - and no `tests` array to read (it threw). */
+      if (method && res.ok && Array.isArray(res.tests) && res.tests.length === 0) {
+        return text({
+          ...res,
+          hint: `no test method ${res.method} in ${res.class}'s test classes in the built backend — check the name (a FOR TESTING method of a local test class), or deploy and build_backend after adding it`,
+        });
+      }
       if (res.class && res.ok && Array.isArray(res.tests) && res.tests.length === 0) {
         return text({
           ...res,
@@ -2055,11 +2083,7 @@ async function handle(name, args = {}, ctx = {}) {
       return text({
         ...res,
         ...(res.ok ? {} : {
-          hint: res.failed
-            ? (res.failed.fixture
-              ? `${res.failed.object}'s test class failed in its ${res.failed.method}, before the test method it prepares ran - that stops the runner too; fix it, deploy, build, run again`
-              : 'the first failing test stops the runner; fix it, deploy, build, run again')
-            : 'the runner failed before or outside a test - the error is what it printed',
+          hint: unitHint(res),
         }),
       });
     }
@@ -2158,6 +2182,12 @@ const server = new Server(
   },
 );
 
+/* The client's workspace roots (lib/roots.mjs): which project's
+ * abap2ui5lint.jsonc validate_view and fix_view judge by when no project_dir
+ * is given. Asked only of a client that declares the capability, refreshed
+ * on notifications/roots/list_changed, and never the reason a call fails. */
+const roots = createRootsTracker(server);
+
 /* One diagnostic channel. Through the MCP logging notification when the
  * transport is connected — that is where a client actually shows it — and to
  * stderr before the connect and whenever sending fails (stdout is the
@@ -2236,6 +2266,7 @@ async function dispatchToolCall(req, extra) {
        * which kills the child's whole process tree - a cancelled build must
        * not keep transpiling under a request nobody is waiting for. */
       signal: extra && extra.signal,
+      roots,
     });
   } catch (e) {
     return toolError(String((e && e.message) || e));
