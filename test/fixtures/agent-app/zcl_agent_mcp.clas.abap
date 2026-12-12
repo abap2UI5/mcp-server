@@ -137,7 +137,7 @@ CLASS zcl_agent_mcp IMPLEMENTATION.
             )->a( n = `press` v = client->_event( `CONFIRM` )
         )->tag( `Button`
             )->a( n = `text`  v = `Close`
-            )->a( n = `press` v = client->_event_client( client->cs_event-popup_close ) ).
+            )->a( n = `press` v = client->follow_up_action( client->cs_event-popup_close ) ).
     client->popup_display( dialog->stringify( ) ).
   ENDMETHOD.
 ENDCLASS.
