@@ -152,7 +152,12 @@ test('validate_view and fix_view fit a view of hundreds of findings into one ans
 test('validate_view and fix_view list the findings most severe first, in source order within a severity', { skip }, async () => {
   const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const fs = await import('node:fs');
-  const abap = fs.readFileSync(path.join(ROOT, 'test/fixtures/agent-app/zcl_agent_mcp.clas.abap'), 'utf8');
+  /* The working app with one call put back that abap2UI5 1.152.0 removed:
+   * an error beside the app's own warning and hint, so the order is
+   * checked across three severities and not only two. */
+  const abap = fs.readFileSync(path.join(ROOT, 'test/fixtures/agent-app/zcl_agent_mcp.clas.abap'), 'utf8')
+    .replace('client->follow_up_action( client->cs_event-popup_close )', 'client->_event_client( client->cs_event-popup_close )');
+  assert.match(abap, /_event_client\(/, 'the fixture still has the popup close this test rewrites');
   const { severityOf, severityRank } = await importViewCheck('./findings');
   const sorted = (list) => list.every((f, i) => i === 0 || (() => {
     const a = list[i - 1];
