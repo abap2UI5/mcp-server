@@ -269,6 +269,16 @@ runs the test classes `deploy_app` wrote beside the app (a local
 `z2ui5_if_client` double, see the app guide's chapter 9) in the open-abap
 runtime and answers with assertions.
 
+`validate_view` and `fix_view` judge a source by a project's
+`abap2ui5lint.jsonc`, found in this order: the `project_dir` the call names;
+the client's workspace root, when the client supports MCP roots (the first
+`file://` root that holds an `abap2ui5lint.jsonc`, else the first root - its
+config or none, never another repository's); the directory the server was
+started in; the samples-controls corpus. The roots are asked for once and
+again after the client announces a change; a client without roots, an error
+or a timeout falls through to the working directory and never fails the
+call. The answer names the file (`config`) and what chose it (`configFrom`).
+
 `scaffold_app` and `add_agent_setup` both execute app-template's own
 `template.json`, for the two kinds of project. `scaffold_app` hands back a
 whole NEW project, app class included, and writes nothing. `add_agent_setup`

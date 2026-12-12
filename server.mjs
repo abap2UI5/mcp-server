@@ -59,6 +59,7 @@ import { scaffold, readSpec, validClassName, classNameRule, templateFiles, SPEC_
 import { agentTargetProblem, planAgentSetup, writePlan, pinProblems, pinWarning, agentSetupNextSteps } from './lib/agent-setup.mjs';
 import { fixSource } from './lib/fixview.mjs';
 import { lintOptionsFor } from './lib/lintopts.mjs';
+import { createRootsTracker } from './lib/roots.mjs';
 import { withRenderFallback, renderSkippedNote, warmThenCold, validateHint, bySeverity } from './lib/validate.mjs';
 import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer, IMAGE_BUDGET } from './lib/budget.mjs';
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
@@ -1347,7 +1348,7 @@ async function handle(name, args = {}, ctx = {}) {
        * config semantics. No internal file paths, no re-derived logic. */
       const lib = await importViewCheck('.');
       const { severityOf, severityRank, SEVERITIES } = await importViewCheck('./findings');
-      const { opt, configFile } = await lintOptionsFor(args);
+      const { opt, configFile, configFrom } = await lintOptionsFor(args, { roots: ctx.roots });
 
       /* Progress when the client asked for it: the linter's checkFiles emits
        * { phase, done, total } through onProgress. Feature-detected by
@@ -1442,6 +1443,7 @@ async function handle(name, args = {}, ctx = {}) {
         notes: result.notes,
         ...(renderSkipped ? { renderSkipped } : {}),
         config: configFile || undefined,
+        ...(configFrom ? { configFrom } : {}),
         hint: validateHint(counts, findings),
       });
     }
@@ -1463,7 +1465,7 @@ async function handle(name, args = {}, ctx = {}) {
         return toolError('this linter checkout is too old for fix_view — ./fix exports no applyFixes; '
           + 'update it (git pull). validate_view keeps working on this checkout.');
       }
-      const { opt, configFile } = await lintOptionsFor(args, { forceNoRender: true });
+      const { opt, configFile, configFrom } = await lintOptionsFor(args, { forceNoRender: true, roots: ctx.roots });
       const res = await fixSource({
         checkFiles: lib.checkFiles,
         applyFixes: fixLib.applyFixes,
@@ -1486,6 +1488,7 @@ async function handle(name, args = {}, ctx = {}) {
         remaining,
         ...(remainingFit.cut ? { remainingCut: `${remainingFit.cut} more remaining finding(s) did not fit one answer - validate_view the corrected source for them` } : {}),
         config: configFile || undefined,
+        ...(configFrom ? { configFrom } : {}),
         source: res.source,
         note: res.applied
           ? 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make'
@@ -2158,6 +2161,12 @@ const server = new Server(
   },
 );
 
+/* The client's workspace roots (lib/roots.mjs): which project's
+ * abap2ui5lint.jsonc validate_view and fix_view judge by when no project_dir
+ * is given. Asked only of a client that declares the capability, refreshed
+ * on notifications/roots/list_changed, and never the reason a call fails. */
+const roots = createRootsTracker(server);
+
 /* One diagnostic channel. Through the MCP logging notification when the
  * transport is connected — that is where a client actually shows it — and to
  * stderr before the connect and whenever sending fails (stdout is the
@@ -2236,6 +2245,7 @@ async function dispatchToolCall(req, extra) {
        * which kills the child's whole process tree - a cancelled build must
        * not keep transpiling under a request nobody is waiting for. */
       signal: extra && extra.signal,
+      roots,
     });
   } catch (e) {
     return toolError(String((e && e.message) || e));

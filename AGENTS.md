@@ -1639,6 +1639,17 @@ legitimately slower.
   called no tool. They carry the order of the loop and the renames a model
   gets wrong most, and nothing else: every agent pays for them in every turn.
   `test/instructions.test.mjs` holds every tool they name to the surface.
+- **The lint config follows the client's workspace, asked through MCP
+  roots** - `lib/roots.mjs`, `lintConfigOf` in `lib/repos.mjs`. Without a
+  `project_dir`, validate_view and fix_view judged by the config of the
+  directory the server was started in (else the corpus), which a client
+  chooses, not the user. Order: `project_dir`, the first `file://` root
+  holding an `abap2ui5lint.jsonc` (else the first root, taken at its word
+  like `project_dir`), the cwd, the corpus; the answer's `configFrom` says
+  which. Asking may never fail a call: no capability, no question; an error
+  or a timeout is null and the cwd decides. `test/roots.test.mjs` pins the
+  tracker over an in-memory client with and without roots, and the wiring
+  over stdio.
 - **report_issue drafts, it never posts** - `lib/report-issue.mjs`. The
   link opens the repository's issue form with the fields filled in by their
   ids (description, reproduction, version, environment, context - the ids of

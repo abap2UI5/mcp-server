@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **`validate_view` and `fix_view` ask the client for its workspace
+  roots.** Without a `project_dir` the lint config came from the directory
+  the server was started in, else from the samples-controls corpus - and a
+  client that starts its servers elsewhere had the agent's findings judged
+  by another repository's `abap2ui5lint.jsonc`. A client that declares the
+  MCP `roots` capability is now asked (`roots/list`): the first `file://`
+  root that holds an `abap2ui5lint.jsonc`, else the first root, decides -
+  its config or none, like a named `project_dir`. The order is
+  `project_dir`, roots, working directory, corpus. The answer is kept until
+  `notifications/roots/list_changed` (or 30 s for a client that announces
+  no changes); a client without roots is not asked, and an error or a
+  timeout (3 s, retried after a minute) falls through to the working
+  directory - roots never fail a call. Both tools (and `verify_app`'s
+  validate stage) now answer `configFrom` (`project_dir`, `roots`, `cwd` or
+  `corpus`) beside `config`. `lib/roots.mjs`; `lintConfigOf` in
+  `lib/repos.mjs`.
 - The BSP sibling the server looks for beside itself is
   `customer-frontend-extension`, the name of abap2UI5-addons'
   `custom-controls-customer` since 2026-12-03; a checkout still under the
