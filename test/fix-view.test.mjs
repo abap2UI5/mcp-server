@@ -39,8 +39,11 @@ ENDCLASS.
 CLASS zcl_fix_me IMPLEMENTATION.
   METHOD z2ui5_if_app~main.
     DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).
-    view->tag( \`Text\`
-        )->a( n = \`text\` v = client->_bind_edit( quantity ) ).
+    view->ele( n = \`View\` ns = \`mvc\`
+        )->a( n = \`xmlns\`     v = \`sap.m\`
+        )->a( n = \`xmlns:mvc\` v = \`sap.ui.core.mvc\`
+        )->tag( \`Text\`
+            )->a( n = \`text\` v = client->_bind_edit( quantity ) ).
     client->view_display( view->stringify( ) ).
     client->popup_model_update( ).
   ENDMETHOD.
