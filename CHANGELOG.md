@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`abap2ui5-unit` exits 2 when its narrowing runs nothing.** A `--class`
+  naming a class without a `*.clas.testclasses.abap` logged "nothing to run"
+  and exited 0, and a `--method` that no test method of the class answers to
+  (a typo, the wrong local class) ran no test - and no failure is all pass -
+  so a CI step narrowed to the wrong name stayed green. The first is refused
+  before the install, like a `--class` that names no class; the second after
+  the run, with `--method <name>: no such test method in <CLASS>`.
+
 - **The unit runner goes on after a failing test, names the ABAP line, and
   runs one method.** The runner the transpiler generates has no `try`: its
   first failure ended the run, every test after it went unreported (the
