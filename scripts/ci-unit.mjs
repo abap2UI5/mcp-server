@@ -5,7 +5,8 @@
  *
  *   npx -p @abap2ui5/mcp-server abap2ui5-unit [paths...] [--framework <X.Y.Z>]
  *                                [--backend npm|clone] [--home <abap2UI5 checkout>]
- *                                [--class <name>]... [--json] [--keep] [--print-pin]
+ *                                [--class <name>]... [--method <name>] [--json] [--keep]
+ *                                [--print-pin]
  *
  * What it does, in the order the MCP tools do it, with the same code
  * (lib/runtime.mjs - nothing here is a second implementation):
@@ -36,11 +37,16 @@
  *      run's own (the workspace's unit-* and the runtime's apps-unit-*), the
  *      classes alone against the package, seconds; on a checkout into its
  *      dev sandbox, incrementally;
- *   3. the classes that carry tests (all of them, or the --class ones) are
- *      run through the generated runner, filtered to exactly them;
- *   4. the report: one line per test method, the first failure with its
- *      error, a GitHub step summary when GITHUB_STEP_SUMMARY is set, --json
- *      for the whole structure on stdout. Exit 1 on a failing test, 2 on a
+ *   3. the classes that carry tests (all of them, or the --class ones; with
+ *      --method one test method of the one --class, `test_x` or
+ *      `ltcl_y->test_x`) are run through the generated runner, filtered to
+ *      exactly them and made to go on after a failing test, so every method
+ *      gets its own verdict;
+ *   4. the report: one line per test method, every failure with its error
+ *      and - where the build's source maps say - the line of the test
+ *      include it failed on, a GitHub step summary when GITHUB_STEP_SUMMARY
+ *      is set, --json for the whole structure on stdout (per class `tests`,
+ *      `failed` - its first failure - and `failures`, all of them). Exit 1 on a failing test, 2 on a
  *      failed build, a class that would not transpile or an object that
  *      could not be deployed (a namespaced name), 0 otherwise.
  *
@@ -69,7 +75,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   buildBackend, runUnitTests, cloneFramework, frameworkCloneDir, readVersion, backendBuilt,
-  backendPreference, backendKind, classNameOf, sandbox, syncDevCopies,
+  backendPreference, backendKind, classNameOf, sandbox, syncDevCopies, methodSelector,
 } from '../lib/runtime.mjs';
 import { resolveA2UI5, explicitEnv, workspaceRoot } from '../lib/repos.mjs';
 import { prepareRuntime, readRuntimePin, buildNpm } from '../lib/npm-backend.mjs';
@@ -149,17 +155,22 @@ export function writeObjects(objects, dir) {
 
 /** The parsed arguments; throws on a bad one. */
 export function parseArgs(argv) {
-  const opts = { paths: [], classes: [], framework: null, home: null, backend: null, json: false, keep: false, help: false, printPin: false };
+  const opts = { paths: [], classes: [], method: null, framework: null, home: null, backend: null, json: false, keep: false, help: false, printPin: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') opts.json = true;
     else if (a === '--print-pin') opts.printPin = true;
     else if (a === '--keep') opts.keep = true;
     else if (a === '--help' || a === '-h') opts.help = true;
-    else if (a === '--framework' || a === '--home' || a === '--class' || a === '--backend') {
+    else if (a === '--framework' || a === '--home' || a === '--class' || a === '--backend' || a === '--method') {
       const v = argv[++i];
       if (!v || v.startsWith('-')) throw new Error(`${a} needs a value`);
       if (a === '--class') opts.classes.push(v.toLowerCase());
+      else if (a === '--method') {
+        if (opts.method) throw new Error('--method runs one test method - give it once');
+        methodSelector(v); // refused here, before anything is installed
+        opts.method = v;
+      }
       else if (a === '--backend') {
         if (v !== 'npm' && v !== 'clone') throw new Error(`--backend is npm or clone, not ${v}`);
         opts.backend = v;
@@ -168,6 +179,7 @@ export function parseArgs(argv) {
     else opts.paths.push(a);
   }
   if (!opts.paths.length) opts.paths = ['src'];
+  if (opts.method && opts.classes.length !== 1) throw new Error('--method needs exactly one --class: the class the test method belongs to');
   return opts;
 }
 
@@ -223,17 +235,32 @@ export function renderSummary({ framework, mode, results }) {
       lines.push(`- **${r.cls.toUpperCase()}**: a test include, but the runner found no test method - is the local class FOR TESTING?`);
       continue;
     }
+    const failures = Array.isArray(r.failures) ? r.failures : (r.failed ? [r.failed] : []);
+    const key = (x) => `${String(x.localClass || '').toLowerCase()}->${String(x.method || '').toLowerCase()}`;
+    const failedTests = new Set(failures.filter((f) => !f.fixture).map(key));
+    const at = (f) => (f.line ? ` (${f.file ? `${f.file}:` : 'line '}${f.line})` : '');
     for (const t of tests) {
-      const mark = r.failed && !r.failed.fixture && r.failed.method === t.method && r.failed.localClass === t.localClass ? 'FAIL' : (t.skipped ? 'skip' : 'ok');
-      lines.push(`- ${mark === 'FAIL' ? '**FAIL**' : mark}  ${r.cls.toUpperCase()} ${t.localClass}->${t.method}${t.skipped ? ` (${t.skipped})` : ''}`);
+      const fail = t.status === 'failed' || (!t.status && failedTests.has(key(t)));
+      const f = fail ? failures.find((x) => !x.fixture && key(x) === key(t)) : null;
+      lines.push(`- ${fail ? '**FAIL**' : (t.skipped ? 'skip' : 'ok')}  ${r.cls.toUpperCase()} ${t.localClass}->${t.method}${t.skipped ? ` (${t.skipped})` : ''}${f ? at(f) : ''}`);
+    }
+    // a failing method the report keeps out of `tests` (every one after the first)
+    const listed = new Set(tests.map(key));
+    for (const f of failures.filter((x) => !x.fixture && !listed.has(key(x)))) {
+      listed.add(key(f));
+      ran++;
+      lines.push(`- **FAIL**  ${r.cls.toUpperCase()} ${f.localClass}->${f.method}${at(f)}`);
     }
     // a class_setup, constructor or setup that threw: before the test it belongs to had begun
-    if (r.failed && r.failed.fixture) {
-      lines.push(`- **FAIL**  ${r.cls.toUpperCase()} ${r.failed.localClass ? `${r.failed.localClass}->` : ''}${r.failed.method} (the test class's ${r.failed.method}, before its test method ran)`);
+    for (const f of failures.filter((x) => x.fixture)) {
+      lines.push(`- **FAIL**  ${r.cls.toUpperCase()} ${f.localClass ? `${f.localClass}->` : ''}${f.method} (the test class's ${f.method}, before ${f.before ? `${f.before}` : 'its test method'} ran)${at(f)}`);
     }
-    if (r.failed) {
+    if (failures.length) {
       failed++;
-      lines.push('', '```', r.failed.error || '(no error text)', '```', '');
+      for (const f of failures) {
+        if (failures.length > 1) lines.push('', `${r.cls.toUpperCase()} ${f.localClass ? `${f.localClass}->` : ''}${f.method}${at(f)}:`);
+        lines.push('', '```', f.error || '(no error text)', '```', '');
+      }
     }
   }
   lines.push('', `${ran} test method(s) ran, ${failed} class(es) failing`);
@@ -400,7 +427,7 @@ async function main(argv) {
       .filter((c) => c.testclasses && !errors[c.name] && (!opts.classes.length || opts.classes.includes(c.name)))
       .map((c) => c.name);
     if (withTests.length) {
-      const run = await runUnitTests({ classNames: withTests, ...(appsPath ? { appsDir: appsPath } : {}) });
+      const run = await runUnitTests({ classNames: withTests, ...(opts.method ? { method: opts.method } : {}), ...(appsPath ? { appsDir: appsPath } : {}) });
       if (run.aborted || run.timedOut) {
         log(run.error);
         return 2;
@@ -411,11 +438,18 @@ async function main(argv) {
           if (r.testclasses && !r.deployError) r.notSelected = true;
           continue;
         }
+        /* Per class: its tests, its own first failure as `failed` and every
+         * failure as `failures`. `tests` keeps every failing method but the
+         * run's first out (parseUnitOutput), so a reader written for the
+         * runner that stopped - every entry but `failed` passed - still
+         * reads it right. */
         r.tests = run.tests.filter((t) => t.object === r.cls.toUpperCase());
-        r.failed = run.failed && run.failed.object === r.cls.toUpperCase() ? run.failed : null;
-        /* The generated runner stops at the first failure: a class it had
-         * not reached printed no test, which is not "no test method" */
-        if (!run.ok && !r.tests.length && !r.failed) {
+        r.failures = (run.failures || []).filter((f) => f.object === r.cls.toUpperCase());
+        r.failed = r.failures[0] || null;
+        /* The generated runner, where it could not be made to go on, stops
+         * at the first failure: a class it had not reached printed no test,
+         * which is not "no test method" */
+        if (!run.keepGoing && !run.ok && !r.tests.length && !r.failed) {
           r.notRun = `the runner stops at the first failure${run.failed ? ` (${run.failed.object})` : ''}, and this class's tests had not started`;
         }
       }

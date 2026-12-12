@@ -652,6 +652,15 @@ test('run_unit_tests names a failing class_setup instead of calling the tests mi
     send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'run_unit_tests', arguments: { class_name: 'zcl_npm_none' } } });
     const none = JSON.parse((await until(3)).result.content[0].text);
     assert.match(none.hint, /no test class of ZCL_NPM_NONE in the built backend/);
+    // one method: of one class, and a name that is one
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'run_unit_tests', arguments: { method: 'test_save' } } });
+    const alone = (await until(4)).result;
+    assert.equal(alone.isError, true);
+    assert.match(alone.content[0].text, /pass class_name with it/);
+    send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run_unit_tests', arguments: { class_name: 'zcl_npm_cs', method: 'x y' } } });
+    const bad = (await until(5)).result;
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /method must be a test method's name/);
   } finally {
     p.kill();
   }

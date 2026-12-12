@@ -250,7 +250,7 @@ module it belongs to and reaches the door by its `export *`.
 | `lib/ui5-routing.mjs` | the benign console rules, UI5 from the local `@openui5` packages, the CDN cache (`ui5RouteHandler`) |
 | `lib/bsp.mjs` | the frontend files of addons with controls, served from their abapGit BSP files (`bspRoots`, `bspIndex`, `bspRouteHandler`) |
 | `lib/browser.mjs` | Chromium (`resolveChromium`, `getBrowser`), `runApp`, `interactApp`, the screenshots |
-| `lib/unit.mjs` | `runUnitTests`: the runner filtered to the classes asked for, `parseUnitOutput` |
+| `lib/unit.mjs` | `runUnitTests`: the runner filtered to the classes (and the one `method`) asked for and made to go on after a failure (`keepGoingRunner`), `parseUnitOutput`, the ABAP line of a failure (`abapPosition`) |
 | `lib/setup-status.mjs` | `setupStatus`, `scopeOfNote` |
 | `lib/spawn.mjs` | the child processes of all of them: timeouts, tree kills, `localBin` (it was the first module out) |
 
@@ -1208,7 +1208,25 @@ changes upstream, this repo must change in the same breath:
   stack - a frame in `<object>.clas.testclasses.mjs` naming the fixture,
   `parseUnitOutput`, with the runner started under `--stack-trace-limit=100`
   so a deep failure keeps that frame - and never pinned on the test printed
-  last), the **release asset `backend-<version>.tar.gz`** with
+  last). The generated runner has no `try`: its first throw ended the run,
+  and every test after it went unreported. `keepGoingRunner` wraps its
+  method loop, its class loop (both brace-matched from their template
+  lines, `METHOD_LOOP` / `RUNNER_LOOP`) and the method call (so teardown
+  still runs) in catches that print the failure between `FAILED_MARK` and
+  `FAILED_END` and go on; a template it does not recognise runs as
+  generated (`keepGoing: false` in the answer), and `test/unit-runner.test.mjs`
+  quotes the template so a change upstream fails there. **`tests` keeps the
+  old reading for its consumers** (the VS Code extension reads it through
+  `abap2ui5-unit --json` from the registry, unpinned): every failing method
+  but the first is in `failures` only, so "an entry that is not `failed` and
+  not skipped passed" stays true. The ABAP line of a failure is the
+  topmost frame of the failing object's test include that the build's
+  source map (`write_source_map`, `<module>.map` beside it) places on a
+  statement - the transpiler maps a multi-line statement to its LAST line,
+  so `statementStart` walks back to the first through `sourcesContent`;
+  the runtime's own `EXTRA_CX.INTERNAL_LINE` is where the exception was
+  raised (inside `cl_abap_unit_assert`), not where the test asserted. The
+  **release asset `backend-<version>.tar.gz`** with
   `backend-manifest.json` at its root (packed by the framework's
   `node/setup/pack-backend.mjs`, attached by `backend-prebuilt.yaml`; the
   name, the three directories and the manifest are the contract
@@ -1735,7 +1753,8 @@ legitimately slower.
   `lines` and `next` were taken before it paged) and answer a `from_line`
   past the end with `pastEnd`; a list that is cut rather than paged says
   what was left out in a `...Cut` sentence (`findingsCut`, `rulesCut`,
-  `remainingCut`, `fixedCut`, `errorsCut`, `screenshotCut`, `entryPointsCut`
+  `remainingCut`, `fixedCut`, `errorsCut`, `screenshotCut`, `failuresCut`
+  (`run_unit_tests`), `entryPointsCut`
   (`addons` without arguments), `build_log`'s
   `cut`; the backstop's `__answerGuardCut`). Older names outside it, kept
   because a client reads them: `scaffold_app`'s `remaining`,

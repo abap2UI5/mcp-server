@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **The unit runner goes on after a failing test, names the ABAP line, and
+  runs one method.** The runner the transpiler generates has no `try`: its
+  first failure ended the run, every test after it went unreported (the
+  VS Code extension showed them as not run), and the failure carried only
+  positions in generated `.mjs` files. `run_unit_tests` and `abap2ui5-unit`
+  now run a copy whose method and class loops catch, report and carry on
+  (teardown still runs after a failing test); a runner of a shape it does
+  not know runs as generated and says `keepGoing: false`. New, beside the
+  unchanged fields: `status` on each entry of `tests` (passed, failed,
+  skipped), `failures` (every failure in run order, each with `error`,
+  `fixture`/`before` for a failing class_setup, constructor or setup, and
+  `file` + `line`: the first line of the statement in the test include it
+  failed on - for an assertion, the `cl_abap_unit_assert` call - read off
+  the stack through the build's source maps), `passed`, `keepGoing`, and
+  `failuresCut` when a long red run does not fit one answer. `failed` is
+  the first failure, as before, now with `file`/`line`; `tests` keeps every
+  failing method but that first one out, so a reader that takes each entry
+  other than `failed` as passed stays right. One method: `run_unit_tests`
+  `method` (with `class_name`), `abap2ui5-unit --class <c> --method <m>`
+  (`test_x` or `ltcl_y->test_x`). In `abap2ui5-unit --json` each class has
+  its own first failure as `failed` and its `failures`; `notRun` only
+  appears when the runner could not be made to go on.
 - **`validate_view` and `fix_view` ask the client for its workspace
   roots.** Without a `project_dir` the lint config came from the directory
   the server was started in, else from the samples-controls corpus - and a

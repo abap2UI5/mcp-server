@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "sources": [
+    "zcl_mcp_calc.clas.testclasses.abap"
+  ],
+  "names": [],
+  "mappings": ";;;AAWA;;;;;;;;;;;;;;;;;;;;;;;;;EACE;;IACE,SAAY,kHAAgC;wGAGjC;EACb;EAEA;wNACsF;EACtF;EAEA;wDACY;EACZ;EAEA;;;;qJACwE;EACxE;AACF",
+  "sourcesContent": [
+    "CLASS ltcl_calc DEFINITION FINAL FOR TESTING\n  DURATION SHORT\n  RISK LEVEL HARMLESS.\n\n  PRIVATE SECTION.\n    METHODS a_fails FOR TESTING.\n    METHODS b_passes FOR TESTING.\n    METHODS c_fails_too FOR TESTING.\n    METHODS check IMPORTING val TYPE i.\nENDCLASS.\n\nCLASS ltcl_calc IMPLEMENTATION.\n  METHOD a_fails.\n    DATA(sum) = zcl_mcp_calc=>add( a = 1 b = 1 ).\n    cl_abap_unit_assert=>assert_equals(\n      act = sum\n      exp = 3 ).\n  ENDMETHOD.\n\n  METHOD b_passes.\n    cl_abap_unit_assert=>assert_equals( act = zcl_mcp_calc=>add( a = 1 b = 1 ) exp = 2 ).\n  ENDMETHOD.\n\n  METHOD c_fails_too.\n    check( 5 ).\n  ENDMETHOD.\n\n  METHOD check.\n    cl_abap_unit_assert=>assert_equals( act = val exp = 6 msg = 'helper' ).\n  ENDMETHOD.\nENDCLASS.\n"
+  ],
+  "file": "zcl_mcp_calc.clas.testclasses.mjs",
+  "sourceRoot": ""
+}

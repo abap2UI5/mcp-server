@@ -104,6 +104,7 @@ import {
   runApp,
   interactApp,
   runUnitTests,
+  methodSelector,
   sandbox,
   setupStatus,
   killChildren,
@@ -2030,6 +2031,20 @@ async function handle(name, args = {}, ctx = {}) {
       }
     }
     case 'run_unit_tests': {
+      /* What a red run asks of the agent: the first failure named when it
+       * was a fixture (no test method of that class could run), and on the
+       * runner that goes on, where every failure is. */
+      const unitHint = (r) => {
+        if (!r.failed) return 'the runner failed before or outside a test - the error is what it printed';
+        const fixture = r.failed.fixture ? `${r.failed.object}'s test class failed in its ${r.failed.method}, before the test method it prepares ran` : '';
+        if (!r.keepGoing) {
+          return fixture
+            ? `${fixture} - that stops the runner too; fix it, deploy, build, run again`
+            : 'the first failing test stops the runner (this runner could not be made to go on); fix it, deploy, build, run again';
+        }
+        const n = Array.isArray(r.failures) ? r.failures.length : 1;
+        return `${fixture ? `${fixture}. ` : ''}${n} failure(s) in all - \`failures\` has each with its error and, where the build has source maps, the \`line\` of the test include it failed on; every other test still ran. Fix them, deploy, build, run again (class_name with method reruns one test)`;
+      };
       const miss = missingBackend();
       if (miss) return miss;
       const report = progressReporter(ctx);
@@ -2039,7 +2054,11 @@ async function handle(name, args = {}, ctx = {}) {
       const everything = 'to run every deployed app\'s tests (on a framework checkout: the whole transpiled tree, which takes minutes)';
       const className = optionalName(args.class_name, { name: 'class_name', absent: everything });
       const classNames = args.class_names === undefined || args.class_names === null ? undefined : stringArray(args.class_names, { name: 'class_names', example: '["zcl_my_app", "zcl_my_other_app"]' });
-      const ran = await runUnitTests({ className, classNames, signal: ctx.signal, onLine: report });
+      /* One test method: of one class (runUnitTests refuses it beside
+       * class_names or without a class, by name) */
+      const method = args.method === undefined || args.method === null ? null : methodSelector(args.method);
+      if (method && !className) return toolError('method runs one test method of one class - pass class_name with it');
+      const ran = await runUnitTests({ className, classNames, method: args.method || null, signal: ctx.signal, onLine: report });
       if (ran.aborted || ran.timedOut) return toolError(ran.error);
       /* Past the budget the tests are counted per object (lib/budget.mjs) -
        * measured as text() writes the answer, indented: the compact size it
@@ -2049,6 +2068,12 @@ async function handle(name, args = {}, ctx = {}) {
        * class_setup that threw prints none either, and that hint sent an
        * agent to redeploy tests that were there all along. A run counted
        * per object has tests - and no `tests` array to read (it threw). */
+      if (method && res.ok && Array.isArray(res.tests) && res.tests.length === 0) {
+        return text({
+          ...res,
+          hint: `no test method ${res.method} in ${res.class}'s test classes in the built backend — check the name (a FOR TESTING method of a local test class), or deploy and build_backend after adding it`,
+        });
+      }
       if (res.class && res.ok && Array.isArray(res.tests) && res.tests.length === 0) {
         return text({
           ...res,
@@ -2058,11 +2083,7 @@ async function handle(name, args = {}, ctx = {}) {
       return text({
         ...res,
         ...(res.ok ? {} : {
-          hint: res.failed
-            ? (res.failed.fixture
-              ? `${res.failed.object}'s test class failed in its ${res.failed.method}, before the test method it prepares ran - that stops the runner too; fix it, deploy, build, run again`
-              : 'the first failing test stops the runner; fix it, deploy, build, run again')
-            : 'the runner failed before or outside a test - the error is what it printed',
+          hint: unitHint(res),
         }),
       });
     }
