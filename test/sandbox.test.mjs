@@ -327,6 +327,27 @@ test('the CI runner refuses a path without classes before it installs anything',
   }
 });
 
+/* --class naming a class without a test include ran nothing, said "nothing
+ * to run" and exited 0: a CI step narrowed to the wrong class stayed green.
+ * Refused before the install, like a name that is not there at all. */
+test('the CI runner refuses a --class without a test include before it installs anything', () => {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'ci-unit.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-notests-'));
+  try {
+    const ws = path.join(dir, 'ws');
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'zcl_plain.clas.abap'), 'CLASS zcl_plain DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_plain IMPLEMENTATION.\nENDCLASS.\n');
+    const res = spawnSync(process.execPath, [script, 'src', '--class', 'zcl_plain'], {
+      encoding: 'utf8', cwd: dir, env: { ...process.env, A2UI5_MCP_WORKSPACE: ws, A2UI5_MCP_BACKEND: 'npm' },
+    });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /--class zcl_plain: no \*\.clas\.testclasses\.abap/);
+    assert.equal(fs.existsSync(ws), false, 'nothing installed into the workspace');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CI runner replaces its own workspace clone when it is not at the pin, and nothing else', () => {
   const cloneDir = path.join('/ws', 'abap2UI5');
   assert.equal(staleWorkspaceClone({ a2: cloneDir, have: '1.143.0', pin: '1.144.0', cloneDir, envSet: false }), true);

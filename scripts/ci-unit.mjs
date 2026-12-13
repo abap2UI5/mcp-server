@@ -48,7 +48,8 @@
  *      is set, --json for the whole structure on stdout (per class `tests`,
  *      `failed` - its first failure - and `failures`, all of them). Exit 1 on a failing test, 2 on a
  *      failed build, a class that would not transpile or an object that
- *      could not be deployed (a namespaced name), 0 otherwise.
+ *      could not be deployed (a namespaced name), a --class without a test
+ *      include or a --method no test method answers to, 0 otherwise.
  *
  * What it deliberately does not do: lint (the project's own abaplint job
  * does that, against the same pin) and boot (run_app needs a browser; the
@@ -307,6 +308,14 @@ async function main(argv) {
     log(`--class ${unknown.join(', ')}: no such class under ${opts.paths.join(', ')}`);
     return 2;
   }
+  /* A --class without a test include ran nothing and reported "nothing to
+   * run" with exit 0 - a CI step narrowed to the wrong class stayed green.
+   * Said here, before the install, like the unknown name above. */
+  const untested = opts.classes.filter((n) => !classes.find((c) => c.name === n).testclasses);
+  if (untested.length) {
+    log(`--class ${untested.join(', ')}: no *.clas.testclasses.abap - nothing of it would run`);
+    return 2;
+  }
   if (opts.home) process.env.A2UI5_HOME = path.resolve(opts.home);
   let requested = opts.backend || backendPreference();
   /* The npm package has releases only; a branch (`--framework main`) can
@@ -430,6 +439,12 @@ async function main(argv) {
       const run = await runUnitTests({ classNames: withTests, ...(opts.method ? { method: opts.method } : {}), ...(appsPath ? { appsDir: appsPath } : {}) });
       if (run.aborted || run.timedOut) {
         log(run.error);
+        return 2;
+      }
+      /* A --method no test method of the class answers to (a typo, the
+       * wrong local class) ran nothing - and nothing failing is all pass */
+      if (opts.method && run.ok && !run.ran && !(run.tests || []).length && !(run.failures || []).length) {
+        log(`--method ${opts.method}: no such test method in ${withTests[0].toUpperCase()} - nothing ran`);
         return 2;
       }
       for (const r of results) {
