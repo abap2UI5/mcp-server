@@ -682,7 +682,10 @@ for ten seconds) when another origin frames it. A language the site was not
 built with falls back to the first one it has. Measured: the flight demo
 (sap.m, sap.ui.core, sap.ui.layout, en + de) is 27 UI5 files, 9.4 MB, next
 to the 5 MB bundle. Do not publish the two dot files to an artifact host -
-it refuses them.
+it refuses them. It also refuses a file with a literal U+FFFD, which
+sap-ui-core.js carries in a string (its CSS.escape stand-in): `storedBody`
+writes a `.js` / `.json` file with the escape `\uFFFD` instead - the same
+value - and the proof boot runs on those bytes.
 
 **The second build on** (`lib/static-cache.mjs`). The crawl boots the site
 twice against the CDN - tens of seconds - and its result depends on WHICH

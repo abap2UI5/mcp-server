@@ -11,6 +11,8 @@
   lists the files changed, added and removed since the build before - what
   a published copy needs again. The flight demo: 28 s for the first build,
   4 s after an edit, `changes.changed: ["app.js"]`.
+  A UI5 script carrying a literal U+FFFD (sap-ui-core.js does) is stored
+  with the `\uFFFD` escape: the artifact publisher refused the file.
 
 - **The tool list is less than half its size; the long text is `tool_help`.**
   Every client sends `tools/list` with every turn, and it had grown to about
