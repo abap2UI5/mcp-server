@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`test_data` writes `data/<table>.tabu.json` beside the project folder**, no
+  longer beside the table: a rows file in the package folder goes to the system
+  with the next abapGit pull, and an agent asked whether it may write one rather
+  than do it. The browser playground reads that place already (`../data/` from the
+  table's folder); `deploy_folder`, `verify_project`, `playground_link` and
+  `build_static` read it now too. A rows file beside the table still wins.
+
 - **`ui5: "oldest"` failed whenever the CDN listed a 1.71 patch it did not
   serve yet.** 1.6.0 took the newest patch of `versionoverview.json`; on
   2026-12-16 that was 1.71.83, which answered 404 while 1.71.82 was served, and

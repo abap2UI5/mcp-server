@@ -1351,8 +1351,8 @@ async function handle(name, args = {}, ctx = {}) {
       return text({
         ...res,
         next: res.written.length
-          ? 'the rows are <table>.tabu.json beside each table: deploy_folder (or verify_project) carries them into the local backend, which inserts them at every boot; '
-            + 'playground_link { path } and build_static take them with the folder. They are made up - commit them only as test data'
+          ? 'the rows are data/<table>.tabu.json beside the project folder - outside the package abapGit pulls, so nothing of them goes to a system: '
+            + 'deploy_folder (or verify_project) carries them into the local backend, which inserts them at every boot; playground_link { path } and build_static take them with the folder'
           : 'every table already has rows - overwrite: true writes new ones',
       });
     }

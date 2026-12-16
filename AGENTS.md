@@ -1101,9 +1101,11 @@ the operated controls outside list rows. It runs after the screenshot (the
 Tab walk moves the focus) and is skipped when the fatal overlay is open.
 
 **`test_data`** (lib/test-data.mjs). The browser playground reads a table's
-rows from `<table>.tabu.json` beside its `.tabl.xml` (a JSON array of rows
+rows from `<table>.tabu.json` beside its `.tabl.xml`, or from `../data/<table>.tabu.json` (a JSON array of rows
 keyed by field name, MANDT filled by the runtime); this server uses the same
-file everywhere. `test_data` writes it from the TABL and DTEL XML;
+file everywhere. `test_data` writes it from the TABL and DTEL XML, into the
+`data` folder beside the project folder (a file in the package folder would go
+to a system with the next abapGit pull - an agent asked before writing one there);
 `folderObjects` takes it as a file of the TABL object and deploy_folder
 writes it into the sandbox as `<table>.tabl.rows.json`, which the
 transpiler's `input_filter` does not match and the sandbox digest does; the
