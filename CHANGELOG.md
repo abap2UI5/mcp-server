@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **New tool `playground_link`: an app as a link the person opens.** The
+  server could show an app to the AGENT (`run_app`, a picture) and had no
+  way to show it to the person the agent works for. abap2UI5/browser-
+  playground runs a class in a browser tab, and its share link carries the
+  source in the URL fragment - one version character, then base64url of the
+  raw deflate of a JSON array of files. `playground_link` writes that link
+  from `file` (the includes beside the class come along), a folder (`path`,
+  at most 40 files) or `abap_source`: no build, no upload, an answer in
+  milliseconds. The start class is first, as the playground wants it - the
+  one named, else the one class implementing `z2ui5_if_app`, never a guess.
+  `view` is editor, app or full; past 2000 characters `long` is true, where
+  some chat clients cut a URL. A set the playground would open on its own
+  sample instead (a name it does not take, an include without its class) is
+  refused here. Checked against the playground itself: the link of a
+  table-and-popup class booted there, showed its rows and opened the popup.
+
 - **`run_app` and `interact_app`: `size` and `save_to`.** Both booted an app
   in a 1280x800 window and nothing else, so a phone layout could only be
   looked at as a reconstructed view (`screenshot_view`), never as the

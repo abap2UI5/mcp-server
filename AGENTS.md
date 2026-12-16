@@ -1695,6 +1695,16 @@ legitimately slower.
   or a timeout is null and the cwd decides. `test/roots.test.mjs` pins the
   tracker over an in-memory client with and without roots, and the wiring
   over stdio.
+- **playground_link** - `lib/playground-link.mjs`. The fragment format is
+  abap2UI5/browser-playground's (`src/share/share.mjs` there): `2`, then
+  base64url of the raw deflate of `[{ name, source }]`. Its file rules
+  (`src/editor/files.mjs`) are MIRRORED here - lower-case abapGit names,
+  the first file's class starts, an include needs its class - because a
+  fragment the playground cannot read opens its sample instead of failing,
+  so the refusal has to happen on this side. If the playground moves to a
+  version 3 fragment, `LINK_VERSION` and the test that inflates the
+  fragment by hand move with it; version 2 links keep opening there. The
+  tool sends nothing: annotated read-only, not open-world.
 - **`size` and `save_to` on run_app / interact_app** - `parseSize` and
   `saveShots` in `lib/screenshot.mjs`, `savedTo` in `server.mjs`. The
   viewport is the browser CONTEXT's (`appContextOptions(viewport)`), so a

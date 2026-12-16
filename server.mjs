@@ -61,6 +61,7 @@ import { fixSource } from './lib/fixview.mjs';
 import { lintOptionsFor } from './lib/lintopts.mjs';
 import { createRootsTracker } from './lib/roots.mjs';
 import { FILE_TOOLS, sourceFromFile, resolveSourceFile, writeSourceFile } from './lib/source-file.mjs';
+import { playgroundLink, filesOfFolder, classOf as playgroundClassOf, VIEWS as PLAYGROUND_VIEWS, LINK_LONG } from './lib/playground-link.mjs';
 import { withRenderFallback, renderSkippedNote, warmThenCold, validateHint, bySeverity } from './lib/validate.mjs';
 import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer, IMAGE_BUDGET } from './lib/budget.mjs';
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
@@ -1260,6 +1261,45 @@ async function handle(name, args = {}, ctx = {}) {
       }
       reply.note = 'nothing was deployed: the dev sandbox is as it was before this call';
       return text(reply);
+    }
+    case 'playground_link': {
+      const view = oneOf(args.view, { name: 'view', allowed: PLAYGROUND_VIEWS, dflt: 'editor' });
+      const fromFile = ctx.sourceFile && ctx.sourceFile.path;
+      let files;
+      let skipped = [];
+      if (args.path !== undefined && args.path !== null && args.path !== '') {
+        if (args.abap_source) return toolError(`pass ${fromFile ? 'file' : 'abap_source'} or path, not both`);
+        ({ files, skipped } = filesOfFolder(args.path));
+        if (!files.length) return toolError(`no ABAP object under ${path.resolve(args.path)} - a link carries .clas.abap and .intf.abap files, their includes, .tabl.xml and .tabu.json`);
+      } else if (typeof args.abap_source === 'string' && args.abap_source.trim()) {
+        const cls = fromFile ? null : playgroundClassOf(args.abap_source);
+        if (!fromFile && !cls) return toolError('the source defines no class (no `CLASS <name> DEFINITION`) - the playground starts a class');
+        // a file keeps the name it has; the includes beside a class file travel with it
+        const name = fromFile ? path.basename(fromFile).toLowerCase() : `${cls}.clas.abap`;
+        files = [{ name, source: args.abap_source }];
+        if (fromFile && /\.clas\.abap$/i.test(fromFile)) {
+          for (const include of ['testclasses', 'locals_def', 'locals_imp']) {
+            const at = fromFile.replace(/\.clas\.abap$/i, `.clas.${include}.abap`);
+            if (fs.existsSync(at) && fs.statSync(at).isFile()) {
+              files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
+            }
+          }
+        }
+      } else {
+        return toolError('pass file (the class file), path (a folder of ABAP objects) or abap_source');
+      }
+      const link = playgroundLink({ files, startClass: args.class_name || null, view });
+      return text({
+        ...link,
+        ...readFrom(ctx),
+        ...(skipped.length ? { skipped: skipped.slice(0, 30), ...(skipped.length > 30 ? { skippedMore: skipped.length - 30 } : {}) } : {}),
+        ...(link.long
+          ? { note: `the link is ${link.length} characters: some chat clients and mail programs cut a URL past ${LINK_LONG}, and a cut link opens the playground's own sample - `
+            + 'hand it over as a clickable link rather than as text to copy, or use view "full" in an artifact / build_static for a site' }
+          : {}),
+        next: `give the person the url: it opens ${link.startClass} running in their browser, ${view === 'editor' ? 'with its source beside it' : 'without the editor'}. `
+          + 'Nothing was built or checked here - verify_app says whether the class is right. The link carries the source: whoever gets it has the code.',
+      });
     }
     case 'report_issue': {
       const repo = oneOf(args.repo, { name: 'repo', allowed: Object.keys(ISSUE_REPOS) });
