@@ -1695,6 +1695,29 @@ legitimately slower.
   or a timeout is null and the cwd decides. `test/roots.test.mjs` pins the
   tracker over an in-memory client with and without roots, and the wiring
   over stdio.
+- **`size` and `save_to` on run_app / interact_app** - `parseSize` and
+  `saveShots` in `lib/screenshot.mjs`, `savedTo` in `server.mjs`. The
+  viewport is the browser CONTEXT's (`appContextOptions(viewport)`), so a
+  boot takes it and a kept session is resized with `setViewportSize`.
+  `save_to` writes from the base64 the answer carries anyway - it works
+  when the screenshot dir is not usable - under the name the picture has
+  there, reduced to plain file-name characters, always `.png`.
+- **The snapshot's `parts` bindings** - `partsOf` in `lib/viewxml.mjs`. A
+  `parts: [...]` list whose entries are paths parses to a composite of
+  those paths with a blank between them (`list: true`, `type` when named);
+  a formatter over the list or on a part, or an entry that is no path,
+  stays `{ computed }`. `resolve` in `lib/snapshot.mjs` trims such a list
+  (a part without a value leaves no blank); TEXT_PROPS drops a part the one
+  before it already ends with (number + unit bound to the same currency);
+  `mainProp` asks TEXT_PROPS first, so an ObjectIdentifier cell is its
+  title. `lib/viewxml.mjs` and `lib/snapshot.mjs` are vendored by the VS
+  Code extension: the change reaches it with its next re-vendoring.
+- **setup_status and the working directory** - `checkoutAt` in
+  `lib/repos.mjs`, `workingDirectoryNote` in `lib/setup-status.mjs`. A note,
+  not a resolver: the working directory is NOT added to the candidates,
+  because a framework checkout as the backend needs `npm ci` there and
+  changes what every app tool runs - the user sets the env var to choose
+  that, the status only says so.
 - **`file` instead of `abap_source`** - `lib/source-file.mjs`. The
   tools that judge one class (`FILE_TOOLS`) took its whole source as an argument, which an
   agent that had just written the file typed again on every call.

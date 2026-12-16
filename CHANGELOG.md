@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **`run_app` and `interact_app`: `size` and `save_to`.** Both booted an app
+  in a 1280x800 window and nothing else, so a phone layout could only be
+  looked at as a reconstructed view (`screenshot_view`), never as the
+  running app; and their pictures went to the screenshot dir under the
+  temp folder, which the person the agent works for does not browse.
+  `size: "390x844"` boots the app in a window of that size (a kept
+  `browser_session` is resized, nothing reboots); `save_to: "<folder>"`
+  writes the pictures - the final one and those of `screenshot` steps -
+  into a folder of the caller's as well, created when missing, and the
+  answer lists them under `saved`.
+
+- **The snapshot reads a `parts` binding.** `{ parts: ['PRICE',
+  'CURRENCY'], type: 'sap.ui.model.type.Currency' }` - how a price, a
+  quantity with its unit or a date range is bound - was "computed in the
+  browser": the table cell of `app_start` / `app_act` was `null` and a
+  form showed the unit alone ("Price: EUR"). A parts list whose entries are
+  paths is now its parts' model values with a blank between them
+  (`"422.94 USD"` - the values, not the formatted text); one with a
+  formatter, or an entry that is no path, stays computed. A unit that the
+  number's binding already carries is said once, and a display control
+  names its own first property as a table cell: an `ObjectIdentifier` is
+  its `title` (it was its `text`, the line under it), so the column is
+  named after the field the title is bound to.
+
+- **`setup_status` says when the working directory is a checkout it does
+  not read.** A checkout is found beside the server's own folder or through
+  its env var, never by where the server was started - so a server started
+  inside the framework repository answered `missing` (or a mirror) for the
+  repository the agent was standing in. The entry now carries
+  `workingDirectory` and a hint: what is read instead, the variable to set,
+  and for the framework what it means - apps run on the published runtime,
+  not on the sources in the working directory.
+
 - **`file` instead of `abap_source`.** `validate_view`, `fix_view`,
   `screenshot_view`, `lint_abap`, `deploy_app` and `verify_app` take the
   path of the class file in place of its source: the class is read from

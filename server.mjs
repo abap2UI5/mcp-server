@@ -51,7 +51,7 @@ import { searchExamples, exampleSummary, catalogueFiles, findExample } from './l
 import { searchPitfalls } from './lib/pitfalls.mjs';
 import { readGuide, sliceGuide, guideChapters, guideFile, GUIDE_PATH } from './lib/guide.mjs';
 import { readApiParsed, searchApi, apiSummary, apiFile, API_PATH, splitByName } from './lib/api.mjs';
-import { parseSizes, screenshotSource } from './lib/screenshot.mjs';
+import { parseSizes, parseSize, saveShots, screenshotSource } from './lib/screenshot.mjs';
 import { resolveSamplesControls, resolveAppTemplate, importViewCheck, SERVER_ROOT, workspaceRoot } from './lib/repos.mjs';
 import { searchDocs, docsRoot } from './lib/docs.mjs';
 import { readAddons, findAddon, addonsOverview, addonsSearchAnswer, addonDetail } from './lib/addons.mjs';
@@ -129,6 +129,21 @@ import { writeConfig, describeWrite, writeDisabledMessage, writeClass, activateC
 
 function text(s) {
   return { content: [{ type: 'text', text: typeof s === 'string' ? s : JSON.stringify(s, null, 2) }] };
+}
+
+/** `saved` of an answer whose call named `save_to`: the pictures written into that folder (lib/screenshot.mjs
+ *  saveShots), under the name they have in the screenshot dir - or `<class>-<n>` for one that was not saved there. */
+function savedTo(dir, cls, shots) {
+  if (dir === undefined || dir === null || dir === '') return {};
+  const named = shots.filter((x) => x && x.base64).map((x, i) => ({
+    name: x.path ? path.basename(x.path) : `${cls}-${x.step !== undefined ? `step${x.step}` : i + 1}.png`,
+    base64: x.base64,
+  }));
+  try {
+    return { saved: saveShots(dir, named) };
+  } catch (e) {
+    return { savedProblem: String((e && e.message) || e) };
+  }
 }
 
 /** `readFrom` (and `testclassesFrom`) of an answer whose source came from `file` (lib/source-file.mjs). */
@@ -1938,11 +1953,13 @@ async function handle(name, args = {}, ctx = {}) {
       /* Bounded: the boot timeout is how long this call holds a browser and a
        * backend open, and a client that sends 0, a string or a day's worth of
        * milliseconds must not decide that. */
+      const viewport = parseSize(args.size);
       const res = await runApp({
         className: args.class_name,
         timeoutMs: boundedInt(args.timeout_ms, { name: 'timeout_ms', dflt: 60000, min: 5000, max: 600000 }),
         signal: ctx.signal,
         query: startParams(args.params),
+        viewport,
       });
       const report = {
         class: res.class,
@@ -1955,6 +1972,8 @@ async function handle(name, args = {}, ctx = {}) {
         screenshot: res.screenshotPath,
         ...(res.screenshotNotSaved ? { screenshotNotSaved: res.screenshotNotSaved } : {}),
         ...(res.screenshotCut ? { screenshotCut: res.screenshotCut } : {}),
+        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
+        ...savedTo(args.save_to, res.class, [{ path: res.screenshotPath, base64: res.base64 }]),
       };
       const content = [{ type: 'text', text: JSON.stringify(report, null, 2) }];
       if (res.base64) content.push({ type: 'image', data: res.base64, mimeType: 'image/png' });
@@ -1974,6 +1993,7 @@ async function handle(name, args = {}, ctx = {}) {
         return toolError('a kept browser session goes on as it is: params belong to the boot, and close: true (not keep_open: false) ends it');
       }
       if (!session && args.close) return toolError('close: true ends a kept browser session - pass its browser_session');
+      const viewport = parseSize(args.size);
       let res;
       try {
         res = await interactApp({
@@ -1986,6 +2006,7 @@ async function handle(name, args = {}, ctx = {}) {
           keepOpen: args.keep_open === true,
           session,
           close: args.close === true,
+          viewport,
         });
       } catch (e) {
         return toolError(String((e && e.message) || e));
@@ -2011,6 +2032,8 @@ async function handle(name, args = {}, ctx = {}) {
         screenshot: res.screenshotPath,
         ...(res.screenshotNotSaved ? { screenshotNotSaved: res.screenshotNotSaved } : {}),
         ...(res.screenshotCut ? { screenshotCut: res.screenshotCut } : {}),
+        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
+        ...savedTo(args.save_to, res.class, [...(res.shots || []).map((x) => ({ path: x.screenshot, base64: x.base64, step: x.step })), { path: res.screenshotPath, base64: res.base64 }]),
         ...(res.booted ? {} : { hint: 'the app did not boot, so no action was performed - run_app shows the boot on its own' }),
       };
       const content = [{ type: 'text', text: JSON.stringify(report, null, 2) }];

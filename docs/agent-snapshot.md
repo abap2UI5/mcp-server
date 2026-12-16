@@ -254,7 +254,7 @@ default-model path:
 | `control` | the table control |
 | `columns` | `[{ name, label }]`: sap.m.Table and TableSelectDialog — the cells of the `ColumnListItem` template in order, the label from the column header; list items (`StandardListItem`, …, the SelectDialog's) — their bound properties (label = property name); sap.ui.table — each column's `template`, the label from `label` or the column's label control. `name` is the cell's relative binding path (`TITLE`), else `COL<n>` |
 | `rowCount` | length of the bound array |
-| `rows` | the first `maxRows` rows (default 20, max 200): per column the cell's main property resolved in the row (`text`, `value`, `selected`, …); plus `selectionField` when there is one |
+| `rows` | the first `maxRows` rows (default 20, max 200): per column the cell's main property resolved in the row (`text`, `value`, `selected`, …; a display control's own first one - the `title` of an `ObjectIdentifier`, the `number` of an `ObjectNumber`); plus `selectionField` when there is one |
 | `truncated` | `rowCount > rows.length` |
 | `selectionMode` | `None`/`Single`/`Multi` from `mode` (sap.m) or `selectionMode` (sap.ui.table, default `MultiToggle` → `Multi`); a selection dialog is `Multi` when `multiSelect` is true, else `Single` |
 | `editableCells` | columns whose cell is an input-like control bound to a row property and not disabled in every row; plus `selectionField` |
@@ -719,7 +719,10 @@ What differs from Contract B as first written, and why:
 ## What the snapshot cannot see (yet)
 
 - Anything computed in the browser: formatters, composite and `parts`
-  bindings (resolved as text where possible, never editable), expression
+  bindings (resolved as text where possible, never editable - a `parts`
+  list of paths is its parts' model values joined by a blank, `"422.94
+  USD"` for a price under `sap.ui.model.type.Currency`: the values, not the
+  text the type formats; one with a formatter is unknown), expression
   bindings beyond the simple operators (treated as unknown), the values of
   `$parameters`/`$event`/`$expr` arguments beyond the row event shapes above
   (a control-valued parameter such as a MessagePopover's
