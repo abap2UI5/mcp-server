@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A preview in every pull request: `pr-preview-build.yml`,
+  `pr-preview-comment.yml` and the `abap2ui5-preview` bin.** For each app
+  class a pull request changes, a comment with the browser-playground link
+  and the running app's start screen before and after. Split in two
+  reusable workflows so that the one running the pull request's code has a
+  read-only token (`pull_request`, forks included) and the one with write
+  access (`workflow_run`) treats its artifact as data - manifest and
+  pictures checked field by field, the pull request number believed only
+  when its head is the commit that was built. Pictures go to a branch of
+  the repository; on a private repository the links (which carry the
+  source) are left out unless `links: always`. Run locally on the flight
+  demo; the workflows have not run on GitHub yet.
+
 - **Recorded flows: `flow_record`, `flow_run`, the `flows` stage of
   `verify_app` / `verify_project`, and the `abap2ui5-flow` bin.** An agent
   checked every event of an app once with `app_start` / `app_act`, and then

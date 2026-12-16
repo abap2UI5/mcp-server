@@ -684,6 +684,49 @@ It deploys into the sandbox an MCP session on the machine uses (fresh on a
 CI runner), exits 1 when a flow fails, 2 when nothing could be replayed, and
 writes a step summary under GitHub Actions.
 
+### A preview in every pull request
+
+Two reusable workflows comment on a pull request with, for each app class
+it changes, a browser-playground link and pictures of the running app
+before and after the change - built without a system, like everything here.
+They are two because one of them runs the pull request's code: that one
+(`pr-preview-build.yml`) runs on `pull_request` - read-only, no secrets,
+also for a fork - and uploads a manifest and the pictures; the other
+(`pr-preview-comment.yml`) runs on `workflow_run`, never runs the pull
+request's code, checks the artifact as data, pushes the pictures to a branch
+of the repository (`abap2ui5-previews`; a comment shows a picture only by
+URL) and writes one comment, updated on each push. `pull_request_target` is
+not used.
+
+```yaml
+# .github/workflows/preview.yml
+name: abap2UI5 preview
+on: pull_request
+jobs:
+  build:
+    uses: abap2UI5/mcp-server/.github/workflows/pr-preview-build.yml@v1
+```
+
+```yaml
+# .github/workflows/preview-comment.yml - active once it is on the default branch
+name: abap2UI5 preview comment
+on:
+  workflow_run:
+    workflows: [abap2UI5 preview]
+    types: [completed]
+jobs:
+  comment:
+    uses: abap2UI5/mcp-server/.github/workflows/pr-preview-comment.yml@v1
+    permissions: { contents: write, pull-requests: write, actions: read }
+```
+
+A playground link carries the class's source. `links: auto` (the default)
+puts links in on a public repository and leaves them out on a private one,
+saying so; `always` and `never` decide it. Both workflows run the
+`abap2ui5-preview` bin of this package (`server` names the npm spec,
+default the latest release); `abap2ui5-preview shoot` and `comment` are what
+they run, at a terminal too.
+
 ## Resources
 
 The knowledge documents behind those tools are also MCP **resources**, for

@@ -1060,6 +1060,33 @@ the same `runFlow`; unlike `abap2ui5-unit` it deploys into the shared sandbox
 - a backend serving a build of its own is plumbing the unit runner did not
 need, and on a CI runner the sandbox is fresh anyway.
 
+### The pull-request preview — `lib/pr-preview.mjs`, `scripts/pr-preview.mjs`, `.github/workflows/pr-preview-*.yml`
+
+Two reusable workflows an app repository calls (README, "A preview in
+every pull request"). The SPLIT is the security design and the reason for
+every other choice: `pr-preview-build.yml` runs the pull request's code (its
+classes deployed, transpiled and booted) and therefore runs on
+`pull_request` - read-only token, no secrets, a fork's pull request too -
+with `persist-credentials: false`; it uploads `manifest.json` and the PNGs.
+`pr-preview-comment.yml` runs on `workflow_run`, holds `contents: write` and
+`pull-requests: write`, and never checks out or runs the pull request: the
+artifact is data, `checkManifest` takes it field by field (class names,
+40-hex commits, `file` without `..`, the playground link by pattern, each
+picture a PNG of at most `MAX_PNG_BYTES` read without following a symbolic
+link) and `comment` passes on only what it checked. The pull request number
+of the manifest is believed only when the API's head of that pull request
+is the `workflow_run.head_sha`. Pictures are pushed under the run id to a
+branch (`abap2ui5-previews`) and shown by `github.com/<repo>/raw/...` URLs;
+one comment per pull request, found by `MARKER` and the bot's login,
+updated. Playground links carry source: `linkPolicy` leaves them out on a
+private repository unless `links: always`, and a comment over
+`COMMENT_MAX` drops them. `shoot` empties the dev sandbox before each side
+(base, then head) so an object only the base has is not built into the
+head - hence `--wipe-sandbox` or `CI=true`. Not yet run on GitHub: the
+whole of it ran locally (two sides of the flight demo, the comment); the
+image URLs on a private repository and `workflow_run` wiring are the
+untested parts.
+
 ### The CI runner — `scripts/ci-unit.mjs`, `action.yml`, the `abap2ui5-unit` bin
 
 The same code as the tools, for a repository's CI and for a terminal: the
@@ -1128,7 +1155,8 @@ contract too**: `mcp-server` (the package's unscoped name — what `npx --yes
 @abap2ui5/mcp-server` runs; without it npx cannot pick between the others
 and refuses), `abap2ui5-mcp` (the explicit form, `npx -p
 @abap2ui5/mcp-server abap2ui5-mcp`, which every version answers),
-`abap2ui5-unit` and `abap2ui5-flow` (the recorded flows, below). `test/unit.test.mjs` pins the first, and
+`abap2ui5-unit`, `abap2ui5-flow` (the recorded flows, below) and
+`abap2ui5-preview` (the pull-request preview, below). `test/unit.test.mjs` pins the first, and
 `scripts/pack-smoke.mjs` — a release workflow step — runs all three through
 npx against the packed tarball. app-template's `check.yml` runs the action and its
 `npm run test:unit` the bin — that job and that script are consumers of this

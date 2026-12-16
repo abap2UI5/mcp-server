@@ -1,0 +1,100 @@
+# abap2UI5 pull-request preview, part 1 of 2: BUILD (untrusted code, read-only).
+#
+# Reusable. For each app class (a *.clas.abap implementing z2ui5_if_app) the
+# pull request changes, it boots the app at the base and at the head - the
+# project deployed into the MCP server's local backend, no SAP system - takes
+# a picture of each, writes the browser-playground link, and uploads all of
+# it as the artifact `abap2ui5-preview`. Part 2 (pr-preview-comment.yml, run
+# by `workflow_run`) checks that artifact as data and posts the comment.
+#
+# WHY two parts: this one runs the pull request's code (its ABAP, transpiled
+# to JavaScript), so it runs on `pull_request` - for a fork that means a
+# read-only token and no secrets, which is right for untrusted code. It never
+# runs on `pull_request_target`. Commenting needs write access, which part 2
+# has and which never touches the pull request's code.
+#
+# In an app repository (two workflows; workflow_run fires only once the
+# second one is on the default branch):
+#
+#   # .github/workflows/preview.yml
+#   name: abap2UI5 preview
+#   on: pull_request
+#   jobs:
+#     build:
+#       uses: abap2UI5/mcp-server/.github/workflows/pr-preview-build.yml@v1
+#
+#   # .github/workflows/preview-comment.yml
+#   name: abap2UI5 preview comment
+#   on:
+#     workflow_run:
+#       workflows: [abap2UI5 preview]
+#       types: [completed]
+#   jobs:
+#     comment:
+#       uses: abap2UI5/mcp-server/.github/workflows/pr-preview-comment.yml@v1
+#       permissions: { contents: write, pull-requests: write, actions: read }
+name: abap2UI5 PR preview - build
+
+on:
+  workflow_call:
+    inputs:
+      paths:
+        description: Folders holding the project's ABAP objects (space-separated; default src)
+        type: string
+        default: src
+      server:
+        description: The npm spec of the MCP server that takes the pictures (it needs the abap2ui5-preview bin)
+        type: string
+        default: '@abap2ui5/mcp-server@latest'
+
+permissions:
+  contents: read
+
+jobs:
+  shoot:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: The changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git -C head diff --name-only "$BASE_SHA...$HEAD_SHA" > changed.txt
+      - name: The browser
+        run: |
+          if [ -x /usr/bin/google-chrome ]; then echo "A2UI5_MCP_CHROMIUM=/usr/bin/google-chrome" >> "$GITHUB_ENV"; fi
+      - name: Pictures and links
+        env:
+          SERVER: ${{ inputs.server }}
+          PATHS: ${{ inputs.paths }}
+          A2UI5_MCP_PROJECT_DIR: head
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -f
+          args=()
+          for p in $PATHS; do args+=(--paths "$p"); done
+          npx --yes -p "$SERVER" abap2ui5-preview shoot --base base --head head --changed changed.txt \
+            --out preview --pr "$PR" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abap2ui5-preview
+          path: preview
+          retention-days: 3
+          if-no-files-found: error
