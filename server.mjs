@@ -75,6 +75,8 @@ import { explainRemoved } from './lib/removed-api.mjs';
 import { classNameFromSource, blockingDevObjects, blockingSentence, snapshotClass, restoreClass, folderObjects } from './lib/deploy.mjs';
 import { projectLintConfig } from './lib/lint.mjs';
 import { buildStatic } from './lib/static-build.mjs';
+import { parseUi5Choice, resolveRelease } from './lib/ui5-release.mjs';
+import { writeTestData, ROWS_DEFAULT, ROWS_MAX } from './lib/test-data.mjs';
 import { building, whileBuilding } from './lib/build.mjs';
 
 /* one build_static at a time: it writes the runtime directory's static/ */
@@ -1339,6 +1341,21 @@ async function handle(name, args = {}, ctx = {}) {
           + 'Nothing was built or checked here - verify_app says whether the class is right. The link carries the source: whoever gets it has the code.',
       });
     }
+    case 'test_data': {
+      if (typeof args.path !== 'string' || !args.path.trim()) return toolError('path is required: the project folder with the .tabl.xml files, e.g. src');
+      const rows = boundedInt(args.rows, { name: 'rows', dflt: ROWS_DEFAULT, min: 1, max: ROWS_MAX });
+      const res = writeTestData({ dir: args.path, table: args.table || null, rows, overwrite: args.overwrite === true });
+      if (!res.written.length && !res.kept.length) {
+        return toolError(`no transparent table under ${res.root}${res.skipped.length ? ` (skipped: ${res.skipped.join(', ')})` : ''} - test_data writes rows for the .tabl.xml of a project`);
+      }
+      return text({
+        ...res,
+        next: res.written.length
+          ? 'the rows are <table>.tabu.json beside each table: deploy_folder (or verify_project) carries them into the local backend, which inserts them at every boot; '
+            + 'playground_link { path } and build_static take them with the folder. They are made up - commit them only as test data'
+          : 'every table already has rows - overwrite: true writes new ones',
+      });
+    }
     case 'report_issue': {
       const repo = oneOf(args.repo, { name: 'repo', allowed: Object.keys(ISSUE_REPOS) });
       for (const k of ['title', 'what_happened']) {
@@ -1840,11 +1857,10 @@ async function handle(name, args = {}, ctx = {}) {
         stages.boot = { skipped: 'boot: false' };
         return done(null);
       }
-      const r = await handle('run_app', { class_name: args.class_name, timeout_ms: args.timeout_ms, params: args.params }, ctx);
+      const r = await handle('run_app', { class_name: args.class_name, timeout_ms: args.timeout_ms, params: args.params, ui5: args.ui5, a11y: args.a11y }, ctx);
       const rok = result('boot', r);
-      const image = r.content && r.content.find((c) => c.type === 'image');
       const reply = done(rok && stages.boot.ok !== false ? null : 'boot');
-      if (image) reply.content.push(image);
+      for (const image of (r.content || []).filter((c) => c.type === 'image')) reply.content.push(image);
       return reply;
     }
     case 'build_static': {
@@ -2096,30 +2112,60 @@ async function handle(name, args = {}, ctx = {}) {
        * backend open, and a client that sends 0, a string or a day's worth of
        * milliseconds must not decide that. */
       const viewport = parseSize(args.size);
-      const res = await runApp({
-        className: args.class_name,
-        timeoutMs: boundedInt(args.timeout_ms, { name: 'timeout_ms', dflt: 60000, min: 5000, max: 600000 }),
-        signal: ctx.signal,
-        query: startParams(args.params),
-        viewport,
-      });
-      const report = {
+      let choice;
+      try {
+        choice = parseUi5Choice(args.ui5);
+      } catch (e) {
+        return toolError(e.message);
+      }
+      const timeoutMs = boundedInt(args.timeout_ms, { name: 'timeout_ms', dflt: 60000, min: 5000, max: 600000 });
+      /* One run per release asked for: "both" is the oldest supported release and the newest, two
+       * pictures - what fails to load on the old one is in its errors (lib/ui5-release.mjs). */
+      const runs = [];
+      for (const which of choice === 'both' ? ['oldest', 'newest'] : [choice]) {
+        const resolved = await resolveRelease(which);
+        if (resolved.error) return toolError(resolved.error);
+        const res = await runApp({
+          className: args.class_name,
+          timeoutMs,
+          signal: ctx.signal,
+          query: startParams(args.params),
+          viewport,
+          release: resolved.release,
+          a11y: args.a11y === true,
+        });
+        runs.push({ which, res });
+      }
+      const reportOf = ({ which, res }) => ({
+        ...(which ? { ui5Asked: which } : {}),
+        ...(res.ui5Version ? { ui5Version: res.ui5Version } : {}),
         class: res.class,
         booted: res.booted,
-        ok: res.ok,
+        ok: res.ok && !(res.a11y && res.a11y.ok === false),
         errors: res.errors,
         ...(res.errorsCut ? { errorsCut: res.errorsCut } : {}),
         // UI5 resources that did not load while the app booted (a theme, a library)
         ...(res.ui5 ? { ui5: res.ui5 } : {}),
+        ...(res.a11y ? { a11y: res.a11y } : {}),
         screenshot: res.screenshotPath,
         ...(res.screenshotNotSaved ? { screenshotNotSaved: res.screenshotNotSaved } : {}),
         ...(res.screenshotCut ? { screenshotCut: res.screenshotCut } : {}),
-        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
-        ...savedTo(args.save_to, res.class, [{ path: res.screenshotPath, base64: res.base64 }]),
+      });
+      const first = runs[0].res;
+      const report = runs.length === 1 ? reportOf(runs[0]) : {
+        class: first.class,
+        booted: runs.every((r) => r.res.booted),
+        ok: runs.every((r) => reportOf(r).ok),
+        runs: runs.map(reportOf),
+        note: 'the pictures follow `runs` in order. OpenUI5 from the CDN, not a system\'s SAPUI5: SAPUI5-only libraries, the system\'s patch level and theme are not shown',
       };
+      Object.assign(report, {
+        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
+        ...savedTo(args.save_to, first.class, runs.map((r) => ({ path: r.res.screenshotPath, base64: r.res.base64 }))),
+      });
       const content = [{ type: 'text', text: JSON.stringify(report, null, 2) }];
-      if (res.base64) content.push({ type: 'image', data: res.base64, mimeType: 'image/png' });
-      return { content, isError: !res.booted };
+      for (const { res } of runs) if (res.base64) content.push({ type: 'image', data: res.base64, mimeType: 'image/png' });
+      return { content, isError: !runs.every((r) => r.res.booted) };
     }
     case 'interact_app': {
       const miss = missingBackend();

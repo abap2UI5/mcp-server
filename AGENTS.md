@@ -1060,6 +1060,60 @@ the same `runFlow`; unlike `abap2ui5-unit` it deploys into the shared sandbox
 - a backend serving a build of its own is plumbing the unit runner did not
 need, and on a CI runner the sandbox is fresh anyway.
 
+### The UI5 release, accessibility and test data — `lib/ui5-release.mjs`, `lib/a11y.mjs`, `lib/test-data.mjs`
+
+Three checks of the running app that the linter cannot make.
+
+**`run_app { ui5 }`** (lib/ui5-release.mjs). The backend's page loads UI5
+unversioned from the CDN (the framework's default bootstrap,
+`sdk.openui5.org/resources/sap-ui-cachebuster/sap-ui-core.js`), so a run is
+always on the newest release while the linter judges names against 1.71.
+`ui5RouteHandler({ release })` points every such request at
+`sdk.openui5.org/<release>/resources/...` (the cachebuster prefix dropped)
+and skips the local @openui5 packages, which are another release. The CDN
+serves only the newest patches of a minor - 1.71.0 answers 404, 1.71.82 is
+there - so `"oldest"` is read from its `versionoverview.json` (`patches`)
+once per process. `"both"` is two runs and two pictures. What it cannot
+show: SAPUI5 (sap.ushell, sap.suite are not on that CDN), a system's patch
+level and theme. Say so in any report built on it.
+
+**The fatal overlay.** The frontend catches what breaks an app - a view UI5
+cannot parse, a module it does not have, a failed first roundtrip - and
+shows its own dialog (core/ErrorView.js, class `z2ui5ErrorDialog`), with UI5
+up and controls rendered: the boot check alone (`waitForBoot`, more than
+three controls) counted that as booted, and run_app answered `ok: true` on
+a picture of the error. `openApp` looks for the overlay after the boot
+settled (`FATAL_PROBE`) and reports its text as an error; `ui5LoadReport`
+also makes a UI5 module answered 404 an error that names it. Both kept
+apart from `booted`, which still says whether UI5 came up.
+
+**`a11y`** (lib/a11y.mjs). On the control tree (Element registry), not the
+DOM: an abap2UI5 developer writes controls and properties, and a DOM rule
+engine on UI5 reports UI5's internals. Measured on one page before choosing:
+axe-core 4.10 reported the app-styled contrast and four `region` findings
+(UI5's page structure), and missed the unlabelled Input (UI5 wires the
+placeholder as its accessible name) and the icon-only Button (the icon's
+name). The probe reports: no referencing Label (`LabelEnablement`) and no
+ariaLabelledBy on an input-like control outside a table row; an icon-only
+Button without tooltip; contrast below WCAG AA only where the app set a
+custom style class (the theme's count is reported as a number); Tab reach of
+the operated controls outside list rows. It runs after the screenshot (the
+Tab walk moves the focus) and is skipped when the fatal overlay is open.
+
+**`test_data`** (lib/test-data.mjs). The browser playground reads a table's
+rows from `<table>.tabu.json` beside its `.tabl.xml` (a JSON array of rows
+keyed by field name, MANDT filled by the runtime); this server uses the same
+file everywhere. `test_data` writes it from the TABL and DTEL XML;
+`folderObjects` takes it as a file of the TABL object and deploy_folder
+writes it into the sandbox as `<table>.tabl.rows.json`, which the
+transpiler's `input_filter` does not match and the sandbox digest does; the
+build turns it into INSERTs against the columns of the CREATE TABLE
+(`seedStatements`) and runs them after the tables are created - in
+apps/init.mjs, in boot.mjs of a full build, and in `seed.mjs`, which
+build_static's bundle calls after the output's own initializeABAP. The
+client comes from `sy-mandt` at boot. The fingerprint went to `v2` with
+this: an older build of the same sandbox has no rows.
+
 ### The pull-request preview — `lib/pr-preview.mjs`, `scripts/pr-preview.mjs`, `.github/workflows/pr-preview-*.yml`
 
 Two reusable workflows an app repository calls (README, "A preview in
