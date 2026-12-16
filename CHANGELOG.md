@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-16
+
 - **`run_app { ui5 }`: the app on the oldest and the newest UI5.** `"oldest"`
   (the newest patch of 1.71 - the CDN keeps only the newest patches of a
   minor; read from its versionoverview.json), `"newest"`, a release, or
