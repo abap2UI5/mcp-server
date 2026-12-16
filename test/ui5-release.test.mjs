@@ -17,20 +17,30 @@ test('parseUi5Choice: nothing, oldest, newest, both or a release - anything else
   assert.throws(() => parseUi5Choice('latest; rm'), /not "latest; rm"/);
 });
 
-test('newestPatch / resolveRelease: the newest 1.71 patch the CDN lists, looked up once', async () => {
-  const overview = { patches: [{ version: '1.154.1' }, { version: '1.71.80' }, { version: '1.71.82' }, { version: '1.71.9' }, { version: 'x' }] };
-  assert.equal(newestPatch(overview), '1.71.82');
+test('newestPatch / resolveRelease: the newest 1.71 patch the CDN lists AND serves, looked up once', async () => {
+  const overview = { patches: [{ version: '1.154.1' }, { version: '1.71.82' }, { version: '1.71.83' }, { version: '1.71.9' }, { version: 'x' }] };
+  assert.equal(newestPatch(overview), '1.71.83');
   assert.equal(newestPatch({ patches: [] }), null);
   assert.equal(OLDEST_MINOR, '1.71');
   resetOverview();
   let calls = 0;
   const fetchJson = async () => { calls += 1; return overview; };
-  assert.deepEqual(await resolveRelease('oldest', { fetchJson }), { release: '1.71.82' });
-  assert.deepEqual(await resolveRelease('oldest', { fetchJson }), { release: '1.71.82' });
+  const asked = [];
+  // listed before the CDN serves it: 1.71.83 answers 404
+  const served = async (v) => { asked.push(v); return v !== '1.71.83'; };
+  assert.deepEqual(await resolveRelease('oldest', { fetchJson, served }), { release: '1.71.82' });
+  assert.deepEqual(asked, ['1.71.83', '1.71.82']);
+  assert.deepEqual(await resolveRelease('oldest', { fetchJson, served }), { release: '1.71.82' });
   assert.equal(calls, 1);
   assert.deepEqual(await resolveRelease('newest', { fetchJson }), { release: null });
   assert.deepEqual(await resolveRelease(null), { release: null });
-  assert.deepEqual(await resolveRelease('1.96.40'), { release: '1.96.40' });
+  assert.deepEqual(await resolveRelease('1.96.40', { served: async () => true }), { release: '1.96.40' });
+  // a release the CDN no longer serves: a sentence that names the way out
+  assert.match((await resolveRelease('1.71.0', { served: async () => false })).error, /OpenUI5 1\.71\.0 is not on the CDN .*ui5: "oldest"/);
+  // the CDN out of reach: the release is taken as asked, and the boot says what failed
+  assert.deepEqual(await resolveRelease('1.96.40', { served: async () => { throw new Error('offline'); } }), { release: '1.96.40' });
+  resetOverview();
+  assert.match((await resolveRelease('oldest', { fetchJson, served: async () => false })).error, /serves none of the newest 1\.71 patches it lists \(1\.71\.83, 1\.71\.82, 1\.71\.9\)/);
   resetOverview();
   const down = await resolveRelease('oldest', { fetchJson: async () => { throw new Error('getaddrinfo ENOTFOUND'); } });
   assert.match(down.error, /could not be looked up .*ENOTFOUND.*pass a release, e\.g\. ui5: "1\.71\.82"/);

@@ -12,6 +12,7 @@ import {
   sandboxRows, seedSource, MANDT_PLACEHOLDER, SANDBOX_ROWS, plausibleValue, seeded,
 } from '../lib/test-data.mjs';
 import { folderObjects } from '../lib/deploy.mjs';
+import { filesOfFolder } from '../lib/playground-link.mjs';
 import { appsInitSource, appsBootSource, seedStatements } from '../lib/npm-backend.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -86,15 +87,21 @@ test('writeTestData: beside each transparent table, an existing file kept, struc
   fs.cpSync(FIXTURE, path.join(dir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'zmcp_s.tabl.xml'), tabl('zmcp_s', [field('A', '<DATATYPE>CHAR</DATATYPE><LENG>000002</LENG>')], 'INTTAB'));
   const first = writeTestData({ dir: path.join(dir, 'src'), rows: 5 });
-  assert.deepEqual(first.written.map((w) => [w.table, w.file, w.rows]), [['zmcp_note', 'zmcp_note.tabu.json', 5]]);
+  // in the data folder beside src - not in the package abapGit pulls
+  assert.deepEqual(first.written.map((w) => [w.table, w.file, w.rows]), [['zmcp_note', path.join('..', 'data', 'zmcp_note.tabu.json'), 5]]);
+  assert.ok(!fs.existsSync(path.join(dir, 'src', 'zmcp_note.tabu.json')));
   assert.match(first.skipped.join(), /zmcp_s \(INTTAB/);
-  const rows = JSON.parse(fs.readFileSync(path.join(dir, 'src', 'zmcp_note.tabu.json'), 'utf8'));
+  const rows = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'zmcp_note.tabu.json'), 'utf8'));
   assert.equal(rows.length, 5);
   assert.ok(rows.every((r) => typeof r.ID === 'string' && r.ID.length <= 10 && typeof r.TEXT === 'string' && r.TEXT.length <= 40));
   const again = writeTestData({ dir: path.join(dir, 'src') });
   assert.deepEqual(again.written, []);
-  assert.deepEqual(again.kept, ['zmcp_note.tabu.json']);
+  assert.deepEqual(again.kept, [path.join('..', 'data', 'zmcp_note.tabu.json')]);
   assert.equal(writeTestData({ dir: path.join(dir, 'src'), overwrite: true, rows: 3 }).written[0].rows, 3);
+  // a rows file the developer keeps beside the table wins, and is the one overwritten
+  fs.writeFileSync(path.join(dir, 'src', 'zmcp_note.tabu.json'), '[]');
+  assert.deepEqual(writeTestData({ dir: path.join(dir, 'src') }).kept, ['zmcp_note.tabu.json']);
+  assert.equal(writeTestData({ dir: path.join(dir, 'src'), overwrite: true, rows: 2 }).written[0].file, 'zmcp_note.tabu.json');
   assert.throws(() => writeTestData({ dir: path.join(dir, 'src'), table: 'zmissing' }), /no table zmissing .*found: zmcp_note, zmcp_s/);
   assert.throws(() => writeTestData({ dir: path.join(dir, 'nope') }), /no folder/);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -122,6 +129,17 @@ test('folderObjects: <table>.tabu.json is a file of the table, as <table>.tabl.r
   const { objects, skipped } = folderObjects(dir);
   const t = objects.find((o) => o.name === 'zmcp_note' && o.type === 'tabl');
   assert.deepEqual(t.files.map((f) => f.name).sort(), ['zmcp_note.tabl.rows.json', 'zmcp_note.tabl.xml']);
+  // the rows in a data folder beside the project folder count too
+  const proj = tmp();
+  fs.cpSync(FIXTURE, path.join(proj, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(proj, 'data'));
+  fs.writeFileSync(path.join(proj, 'data', 'zmcp_note.tabu.json'), '[{"ID":"A"}]');
+  const t2 = folderObjects(path.join(proj, 'src')).objects.find((o) => o.name === 'zmcp_note' && o.type === 'tabl');
+  assert.deepEqual(t2.files.map((f) => [f.name, path.relative(proj, f.path)]).sort(),
+    [['zmcp_note.tabl.rows.json', path.join('data', 'zmcp_note.tabu.json')], ['zmcp_note.tabl.xml', path.join('src', 'zmcp_note.tabl.xml')]]);
+  const link = filesOfFolder(path.join(proj, 'src'));
+  assert.deepEqual(link.files.find((f) => f.name === 'zmcp_note.tabu.json'), { name: 'zmcp_note.tabu.json', source: '[{"ID":"A"}]' });
+  fs.rmSync(proj, { recursive: true, force: true });
   assert.equal(SANDBOX_ROWS('zmcp_note'), 'zmcp_note.tabl.rows.json');
   assert.ok(!objects.some((o) => o.name === 'zorphan'));
   assert.ok(skipped.some((s) => s.startsWith('zorphan.tabu.json')), skipped.join());

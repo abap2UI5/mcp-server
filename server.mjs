@@ -1351,8 +1351,8 @@ async function handle(name, args = {}, ctx = {}) {
       return text({
         ...res,
         next: res.written.length
-          ? 'the rows are <table>.tabu.json beside each table: deploy_folder (or verify_project) carries them into the local backend, which inserts them at every boot; '
-            + 'playground_link { path } and build_static take them with the folder. They are made up - commit them only as test data'
+          ? 'the rows are data/<table>.tabu.json beside the project folder - outside the package abapGit pulls, so nothing of them goes to a system: '
+            + 'deploy_folder (or verify_project) carries them into the local backend, which inserts them at every boot; playground_link { path } and build_static take them with the folder'
           : 'every table already has rows - overwrite: true writes new ones',
       });
     }
@@ -2023,11 +2023,10 @@ async function handle(name, args = {}, ctx = {}) {
         stages.boot = { skipped: args.boot === false ? 'boot: false' : 'no class of the folder implements z2ui5_if_app' };
         return done(null);
       }
-      const r = await handle('run_app', { class_name: boot, timeout_ms: args.timeout_ms, params: args.params }, ctx);
+      const r = await handle('run_app', { class_name: boot, timeout_ms: args.timeout_ms, params: args.params, ui5: args.ui5, a11y: args.a11y }, ctx);
       const rok = result('boot', r);
-      const image = r.content && r.content.find((c) => c.type === 'image');
       const reply = done(rok && stages.boot.ok !== false ? null : 'boot');
-      if (image) reply.content.push(image);
+      for (const image of (r.content || []).filter((c) => c.type === 'image')) reply.content.push(image);
       return reply;
     }
     case 'flow_record': {
