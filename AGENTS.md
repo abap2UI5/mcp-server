@@ -1030,6 +1030,36 @@ three modules is re-vendored there, and a bump of the renderer here goes
 through this repository's tests. The vendored files are under the ASCII gate
 too, and they ship (`lib/` is in the package).
 
+### Recorded flows — `lib/flow.mjs`, `flow_record`, `flow_run`, the `abap2ui5-flow` bin
+
+A flow is a walk through an app kept as a file (`*.flow.json`,
+`flowVersion` 1): the start (`app`, `params`, `values`) and steps as
+`app_act` takes them, each with the `expect`ed ESSENCE of the screen after it
+(`essence`: title, layer, field values by model path, the enabled events,
+per table `rowCount` and `rows` - left out when the snapshot truncated
+them - messages as type and text, texts). Chosen over a generated ABAP test
+class because the snapshot is what the agent verified, and a screen test in
+ABAP needs a client double (`z2ui5_cl_ui5_test` is deprecated, its successor
+is an addon). The comparison (`compareEssence`) asserts only what the file
+holds: a recorded fact gone or different fails, something new does not -
+except messages and table rows, compared whole (an extra error or row is a
+behaviour). Noise, in three layers: ids, the session and the order of
+actions are no part of the essence and rows are a canonically sorted
+multiset; a step's `row` is recorded as `rowIs` (the row's content) and
+found again by content; `recordFlow` runs the steps three times
+(`gapMs` apart) and `stableEssence` drops what any run did not repeat -
+answered as `notAsserted`; the rest goes into `ignore` (essence paths, a
+prefix covers its children). `runFlow` stops a flow at a step whose act
+fails and goes on past a step whose screen differs. Where flows are found:
+`flowsDirOf` - the first `flows` folder at or above the class file or the
+folder, not past a `.git`. `verify_app` (only with `file`: it has no path
+otherwise) and `verify_project` replay the flows of their apps as the stage
+`flows` between unit and boot (`flowStage` in `server.mjs`). The bin
+(`scripts/ci-flow.mjs`) is deploy_folder + build_backend + startBackend +
+the same `runFlow`; unlike `abap2ui5-unit` it deploys into the shared sandbox
+- a backend serving a build of its own is plumbing the unit runner did not
+need, and on a CI runner the sandbox is fresh anyway.
+
 ### The CI runner — `scripts/ci-unit.mjs`, `action.yml`, the `abap2ui5-unit` bin
 
 The same code as the tools, for a repository's CI and for a terminal: the
@@ -1097,8 +1127,8 @@ Measured against app-template's starter app (three tests), one machine:
 contract too**: `mcp-server` (the package's unscoped name — what `npx --yes
 @abap2ui5/mcp-server` runs; without it npx cannot pick between the others
 and refuses), `abap2ui5-mcp` (the explicit form, `npx -p
-@abap2ui5/mcp-server abap2ui5-mcp`, which every version answers) and
-`abap2ui5-unit`. `test/unit.test.mjs` pins the first, and
+@abap2ui5/mcp-server abap2ui5-mcp`, which every version answers),
+`abap2ui5-unit` and `abap2ui5-flow` (the recorded flows, below). `test/unit.test.mjs` pins the first, and
 `scripts/pack-smoke.mjs` — a release workflow step — runs all three through
 npx against the packed tarball. app-template's `check.yml` runs the action and its
 `npm run test:unit` the bin — that job and that script are consumers of this

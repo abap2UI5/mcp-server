@@ -68,6 +68,7 @@ import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPag
 import { closeLintWorker } from './lib/lint-host.mjs';
 import { TOOLS } from './lib/tools.mjs';
 import { TOOL_HELP, toolHelp, helpPointer } from './lib/tool-help.mjs';
+import { runFlow, recordFlow, parseFlow, flowFiles, flowsDirOf, FLOW_SUFFIX } from './lib/flow.mjs';
 import { annotate, TOOL_ANNOTATIONS, SYSTEM_TOOL_ANNOTATIONS } from './lib/annotations.mjs';
 import { serverInstructions } from './lib/instructions.mjs';
 import { explainRemoved } from './lib/removed-api.mjs';
@@ -601,6 +602,42 @@ function pageWithin(items, args, same) {
       ...(next < items.length ? { more: `${items.length - next} more - call again with offset: ${next} ${same}` } : {}),
     },
   };
+}
+
+/* Replay flow files (lib/flow.mjs) on the local backend: each one parsed,
+ * started with its params and walked. `onlyApps` (upper-case class names)
+ * keeps the flows of those apps. Answers { ok, flows, skipped }. */
+async function replayFlows(files, { onlyApps = null, signal } = {}) {
+  await startBackend();
+  const client = await agentClient();
+  const flows = [];
+  const skipped = [];
+  for (const file of files) {
+    let flow;
+    try {
+      flow = parseFlow(fs.readFileSync(file, 'utf8'), file);
+    } catch (e) {
+      flows.push({ file, ok: false, error: String((e && e.message) || e) });
+      continue;
+    }
+    if (onlyApps && !onlyApps.includes(flow.app.toUpperCase())) {
+      skipped.push({ file, app: flow.app });
+      continue;
+    }
+    const res = await runFlow(client, flow, { signal, query: startParams(flow.params) });
+    flows.push({ file, ...(flow.name ? { name: flow.name } : {}), ...res });
+  }
+  return { ok: flows.every((f) => f.ok), flows, ...(skipped.length ? { skipped } : {}) };
+}
+
+/* The verify stage over the flows of a project folder: none found is a skip. */
+async function flowStage(from, apps, signal) {
+  const dir = from ? flowsDirOf(from) : null;
+  const files = dir ? flowFiles(dir) : [];
+  if (!files.length) return { skipped: dir ? `no *${FLOW_SUFFIX} in ${dir}` : 'no flows folder at or above the project (flow_record writes one)' };
+  const res = await replayFlows(files, { onlyApps: apps.map((a) => a.toUpperCase()), signal });
+  if (!res.flows.length) return { skipped: `no flow in ${dir} is for ${apps.join(', ')}` };
+  return { dir, ...res };
 }
 
 async function handle(name, args = {}, ctx = {}) {
@@ -1795,7 +1832,10 @@ async function handle(name, args = {}, ctx = {}) {
       } else {
         stages.unit = { skipped: 'no testclasses given' };
       }
-      // 5. boot
+      // 5. flows - the recorded walks through this app (lib/flow.mjs), found above its file
+      stages.flows = await flowStage(ctx.sourceFile && ctx.sourceFile.path, [args.class_name], ctx.signal);
+      if (stages.flows.ok === false) return done('flows');
+      // 6. boot
       if (args.boot === false) {
         stages.boot = { skipped: 'boot: false' };
         return done(null);
@@ -1959,7 +1999,10 @@ async function handle(name, args = {}, ctx = {}) {
       } else {
         stages.unit = { skipped: 'no class of the folder has a .clas.testclasses.abap' };
       }
-      // 5. boot
+      // 5. flows - the recorded walks through the folder's apps (lib/flow.mjs)
+      stages.flows = await flowStage(scan.root, scan.objects.filter((o) => o.type === 'clas').map((o) => o.name), ctx.signal);
+      if (stages.flows.ok === false) return done('flows');
+      // 6. boot
       if (!boot) {
         stages.boot = { skipped: args.boot === false ? 'boot: false' : 'no class of the folder implements z2ui5_if_app' };
         return done(null);
@@ -1970,6 +2013,56 @@ async function handle(name, args = {}, ctx = {}) {
       const reply = done(rok && stages.boot.ok !== false ? null : 'boot');
       if (image) reply.content.push(image);
       return reply;
+    }
+    case 'flow_record': {
+      // a walk through the app, run three times, written down with what stayed the same (lib/flow.mjs)
+      if (typeof args.file !== 'string' || !args.file.endsWith(FLOW_SUFFIX)) {
+        return toolError(`file is required and ends in ${FLOW_SUFFIX}, e.g. flows/search-and-detail${FLOW_SUFFIX} at the project root - verify_app and verify_project replay the flows folder at or above the class`);
+      }
+      if (!Array.isArray(args.steps)) return toolError('steps is required: [{ values?, event?, row?, args? }, ...] - what you did with app_act, in order ([] for the start screen alone)');
+      const miss = missingBackend();
+      if (miss) return miss;
+      if (!backendBuilt()) return toolError('backend not built - deploy the app and build_backend first');
+      const cls = classNameOf(args.app);
+      const query = startParams(args.params);
+      await startBackend();
+      const client = await agentClient();
+      let recorded;
+      try {
+        recorded = await recordFlow(client, {
+          app: cls, name: args.name, params: args.params, query, start: args.values ? { values: args.values } : null,
+          steps: args.steps, ignore: Array.isArray(args.ignore) ? args.ignore.map(String) : [],
+        }, { signal: ctx.signal });
+      } catch (e) {
+        return toolError(`the flow did not run through, nothing was written: ${String((e && e.message) || e)}`);
+      }
+      const file = path.resolve(args.file);
+      const replaced = fs.existsSync(file);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify(recorded.flow, null, 2)}\n`);
+      return text({
+        written: file, ...(replaced ? { replaced: true } : {}), app: recorded.flow.app, steps: recorded.flow.steps.length,
+        ...(recorded.dropped.length ? { notAsserted: recorded.dropped } : {}),
+        next: 'commit the file; flow_run replays it, verify_app / verify_project replay the flows folder, abap2ui5-flow in CI. '
+          + 'Facts that differ by nature and were not caught by the three runs go into the file\'s "ignore" list.',
+      });
+    }
+    case 'flow_run': {
+      const target = args.file || args.path;
+      if (typeof target !== 'string' || !target.trim()) return toolError(`pass file (one *${FLOW_SUFFIX}) or path (a folder of them, e.g. flows)`);
+      const at = path.resolve(target);
+      let files;
+      try {
+        files = fs.statSync(at).isDirectory() ? flowFiles(at) : [at];
+      } catch {
+        return toolError(`${at} does not exist`);
+      }
+      if (!files.length) return toolError(`no *${FLOW_SUFFIX} in ${at}`);
+      const miss = missingBackend();
+      if (miss) return miss;
+      if (!backendBuilt()) return toolError('backend not built - deploy the app (deploy_app / deploy_folder) and build_backend first');
+      const res = await replayFlows(files, { signal: ctx.signal });
+      return res.ok ? text(res) : { ...text(res), isError: true };
     }
     case 'tool_help': {
       // the long text lib/tools.mjs keeps out of tools/list (lib/tool-help.mjs)

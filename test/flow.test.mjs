@@ -1,0 +1,194 @@
+// lib/flow.mjs and scripts/ci-flow.mjs: a recorded walk through an app,
+// replayed. Sibling-free: the app is a fake client answering snapshots, so
+// what is pinned is the comparison - what fails a replay (a changed
+// behaviour) and what must not (row order, ids, a value that differs between
+// two runs). The real loop - flow_record and flow_run on the flight demo, a
+// reordered table passing, a changed popup title failing, verify_project's
+// `flows` stage, abap2ui5-flow in a project - was run when it was written
+// (CHANGELOG).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { essence, stableEssence, compareEssence, parseFlow, recordFlow, runFlow, flowFiles, flowsDirOf, FLOW_VERSION } from '../lib/flow.mjs';
+import { parseArgs, reportLines } from '../scripts/ci-flow.mjs';
+
+const ROWS = [
+  { CARRNAME: 'Lufthansa', CITYTO: 'New York', FLDATE: '2027-01-18' },
+  { CARRNAME: 'Lufthansa', CITYTO: 'Berlin', FLDATE: '2027-01-21' },
+  { CARRNAME: 'Delta', CITYTO: 'Frankfurt', FLDATE: '2027-01-17' },
+];
+
+/* A fake app: a list, a search, a row press opening a popup. `opts` changes
+ * its behaviour the way an edit of the class would. */
+function fakeApp(opts = {}) {
+  let n = 0;
+  const list = (search) => {
+    let rows = ROWS.filter((r) => !search || r.CARRNAME.includes(search));
+    if (opts.reverse) rows = [...rows].reverse();
+    return rows;
+  };
+  const main = (search, extra = {}) => ({
+    snapshotVersion: 1, session: `S${n += 1}`, app: 'ZCL_FLIGHTS', title: 'Flights', layer: 'main',
+    fields: [{ id: `f${n}`, path: '/SEARCH', value: search }, ...(opts.clock ? [{ id: 'f9', path: '/NOW', value: String(Date.now()) }] : [])],
+    actions: [{ id: `a${n}`, event: 'SEARCH', enabled: true, scope: 'screen' }, { id: 'a2', event: 'DETAIL', enabled: true, scope: 'row', table: 't1' }],
+    tables: [{ id: 't1', path: '/T_FLIGHT', rowCount: list(search).length, rows: list(search) }],
+    messages: [], texts: [], unsupported: [], ...extra,
+  });
+  const state = new Map();
+  return {
+    async start() {
+      const s = main('');
+      state.set(s.session, { search: '' });
+      return s;
+    },
+    async act(session, { values, event, row }) {
+      const was = state.get(session);
+      if (!was) throw new Error(`no session ${session}`);
+      const search = values && values['/SEARCH'] !== undefined ? values['/SEARCH'] : was.search;
+      if (event === 'DETAIL') {
+        const r = list(search)[row];
+        const s = {
+          ...main(search), title: opts.title ? opts.title(r) : `${r.CARRNAME} to ${r.CITYTO}`, layer: 'popup',
+          fields: [], actions: [{ id: 'a1', event: '@CLOSE_POPUP', enabled: true, scope: 'screen' }], tables: [],
+          texts: [`Date: ${r.FLDATE}`],
+        };
+        state.set(s.session, { search });
+        return s;
+      }
+      if (event === 'BOOM') throw new Error('the backend refused the roundtrip - HTTP 500');
+      const s = main(search);
+      state.set(s.session, { search });
+      return s;
+    },
+  };
+}
+
+const STEPS = [{ values: { '/SEARCH': 'Lufthansa' }, event: 'SEARCH' }, { event: 'DETAIL', row: 1 }];
+
+test('a recorded flow replays green on the same app', async () => {
+  const { flow, dropped } = await recordFlow(fakeApp(), { app: 'zcl_flights', name: 'search, detail', steps: STEPS }, { gapMs: 0 });
+  assert.equal(flow.flowVersion, FLOW_VERSION);
+  assert.equal(flow.app, 'ZCL_FLIGHTS');
+  assert.deepEqual(dropped, []);
+  assert.deepEqual(flow.steps[1].rowIs, ROWS[1], 'row 1 of the filtered list, recorded by its content');
+  assert.equal(flow.steps[1].row, undefined, 'the index is not kept beside the content');
+  assert.equal(flow.steps[1].expect.title, 'Lufthansa to Berlin');
+  const res = await runFlow(fakeApp(), parseFlow(JSON.stringify(flow)));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.steps.map((s) => s.step), ['start', '1 SEARCH', '2 DETAIL']);
+});
+
+test('row order is no behaviour: the rows compare as a multiset and the acted-on row is found by content', async () => {
+  const { flow } = await recordFlow(fakeApp(), { app: 'zcl_flights', steps: STEPS }, { gapMs: 0 });
+  const res = await runFlow(fakeApp({ reverse: true }), flow);
+  assert.equal(res.ok, true, JSON.stringify(res));
+});
+
+test('a changed behaviour fails the step it shows in, with what was expected and what came', async () => {
+  const { flow } = await recordFlow(fakeApp(), { app: 'zcl_flights', steps: STEPS }, { gapMs: 0 });
+  const res = await runFlow(fakeApp({ title: (r) => `${r.CARRNAME} - ${r.CITYTO}` }), flow);
+  assert.equal(res.ok, false);
+  assert.equal(res.failedAt, '2 DETAIL');
+  assert.deepEqual(res.steps[2].differences, [{ at: 'title', expected: 'Lufthansa to Berlin', actual: 'Lufthansa - Berlin' }]);
+  assert.ok(res.steps.slice(0, 2).every((s) => s.ok));
+});
+
+test('a fact that differs between the recording runs is not asserted, and said so', async () => {
+  const { flow, dropped } = await recordFlow(fakeApp({ clock: true }), { app: 'zcl_flights', steps: STEPS.slice(0, 1) }, { gapMs: 2 });
+  assert.ok(!('/NOW' in flow.start.expect.fields));
+  assert.ok(dropped.includes('start: fields./NOW'), dropped.join(', '));
+  assert.equal((await runFlow(fakeApp({ clock: true }), flow)).ok, true);
+});
+
+test('ignore: an essence path the flow names is never compared', () => {
+  const a = essence({ title: 'T', fields: [{ path: '/A', value: 1 }], texts: ['x'] });
+  const b = essence({ title: 'T', fields: [{ path: '/A', value: 2 }], texts: [] });
+  assert.equal(compareEssence(a, b).length, 2);
+  assert.deepEqual(compareEssence(a, b, ['fields./A', 'texts']), []);
+});
+
+test('what the recording did not hold is no failure; a recorded fact gone is', () => {
+  const recorded = essence({ title: 'T', actions: [{ event: 'SAVE' }], fields: [{ path: '/A', value: 1 }] });
+  const more = essence({ title: 'T', actions: [{ event: 'SAVE' }, { event: 'NEW' }], fields: [{ path: '/A', value: 1 }, { path: '/B', value: 2 }] });
+  assert.deepEqual(compareEssence(recorded, more), []);
+  const less = essence({ title: 'T', actions: [{ event: 'SAVE', enabled: false }], fields: [] });
+  assert.deepEqual(compareEssence(recorded, less).map((d) => d.at), ['fields./A', 'actions']);
+});
+
+test('messages and rows are compared whole: an extra error message or row is a change', () => {
+  const recorded = essence({ messages: [], tables: [{ path: '/T', rowCount: 1, rows: [{ A: 1 }] }] });
+  const now = essence({ messages: [{ type: 'error', text: 'boom', source: 'toast' }], tables: [{ path: '/T', rowCount: 2, rows: [{ A: 1 }, { A: 2 }] }] });
+  assert.deepEqual(compareEssence(recorded, now).map((d) => d.at), ['tables./T.rowCount', 'tables./T.rows', 'messages']);
+});
+
+test('ids, the session and the order of actions are no part of the essence', () => {
+  const one = essence({ session: 'S1', actions: [{ id: 'a1', event: 'B' }, { id: 'a2', event: 'A' }], fields: [{ id: 'f1', path: '/X', value: 1 }] });
+  const two = essence({ session: 'S2', actions: [{ id: 'a7', event: 'A' }, { id: 'a3', event: 'B' }], fields: [{ id: 'f4', path: '/X', value: 1 }] });
+  assert.deepEqual(one, two);
+});
+
+test('a truncated table keeps its row count and no rows', () => {
+  const e = essence({ tables: [{ path: '/T', rowCount: 500, rows: [{ A: 1 }], truncated: true }] });
+  assert.deepEqual(e.tables['/T'], { rowCount: 500 });
+});
+
+test('stableEssence keeps what two runs share', () => {
+  const a = essence({ title: 'x', texts: ['a', 'b'], tables: [{ path: '/T', rowCount: 1, rows: [{ A: 1 }] }] });
+  const b = essence({ title: 'y', texts: ['a'], tables: [{ path: '/T', rowCount: 1, rows: [{ A: 2 }] }] });
+  const { essence: s, dropped } = stableEssence(a, b);
+  assert.equal(s.title, undefined);
+  assert.deepEqual(s.texts, ['a']);
+  assert.deepEqual(s.tables['/T'], { rowCount: 1 });
+  assert.deepEqual(dropped, ['title', 'tables./T.rows', 'texts']);
+});
+
+test('a step whose act fails ends the replay there; a row that is gone too', async () => {
+  const { flow } = await recordFlow(fakeApp(), { app: 'zcl_flights', steps: STEPS }, { gapMs: 0 });
+  const boom = { ...flow, steps: [{ event: 'BOOM', expect: {} }, ...flow.steps] };
+  const res = await runFlow(fakeApp(), boom);
+  assert.equal(res.failedAt, '1 BOOM');
+  assert.match(res.steps[1].error, /HTTP 500/);
+  const gone = JSON.parse(JSON.stringify(flow));
+  gone.steps[1].rowIs = { CARRNAME: 'Nobody' };
+  const r2 = await runFlow(fakeApp(), gone);
+  assert.equal(r2.ok, false);
+  assert.match(r2.steps[2].error, /not in the table any more/);
+});
+
+test('a flow file is checked before it runs', () => {
+  assert.throws(() => parseFlow('{'), /no JSON/);
+  assert.throws(() => parseFlow('{"flowVersion":2,"app":"Z","steps":[]}'), /flowVersion 2/);
+  assert.throws(() => parseFlow('{"flowVersion":1,"app":"bad name!","steps":[]}'), /class name/);
+  assert.throws(() => parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":{}}'), /steps/);
+  assert.throws(() => parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":[],"ignore":[1]}'), /ignore/);
+  assert.equal(parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":[]}').app, 'ZCL_A');
+});
+
+test('the flows folder: at or above the class, not past the repository root', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'flows-'));
+  const repo = path.join(base, 'repo');
+  fs.mkdirSync(path.join(repo, 'src', 'pkg'), { recursive: true });
+  fs.mkdirSync(path.join(repo, '.git'));
+  fs.writeFileSync(path.join(repo, 'src', 'pkg', 'zcl_a.clas.abap'), '');
+  fs.mkdirSync(path.join(base, 'flows'));
+  assert.equal(flowsDirOf(path.join(repo, 'src', 'pkg', 'zcl_a.clas.abap')), null, 'a flows folder above the repository is not this project\'s');
+  fs.mkdirSync(path.join(repo, 'flows'));
+  fs.writeFileSync(path.join(repo, 'flows', 'b.flow.json'), '{}');
+  fs.writeFileSync(path.join(repo, 'flows', 'a.flow.json'), '{}');
+  fs.writeFileSync(path.join(repo, 'flows', 'notes.md'), '');
+  assert.equal(flowsDirOf(path.join(repo, 'src', 'pkg', 'zcl_a.clas.abap')), path.join(repo, 'flows'));
+  assert.deepEqual(flowFiles(path.join(repo, 'flows')).map((f) => path.basename(f)), ['a.flow.json', 'b.flow.json']);
+});
+
+test('abap2ui5-flow: its arguments and its report', () => {
+  assert.deepEqual(parseArgs([]), { paths: ['src'], flows: null, json: false });
+  assert.deepEqual(parseArgs(['src', 'lib', '--flows', 'f', '--json']), { paths: ['src', 'lib'], flows: 'f', json: true });
+  assert.throws(() => parseArgs(['--nope']), /unknown option/);
+  const lines = reportLines([
+    { file: '/x/a.flow.json', name: 'ok one', ok: true, steps: [{ step: 'start', ok: true }] },
+    { file: '/x/b.flow.json', ok: false, steps: [{ step: '2 DETAIL', ok: false, differences: [{ at: 'title', expected: 'a', actual: 'b' }] }] },
+  ]);
+  assert.deepEqual(lines, ['PASS a.flow.json - ok one', 'FAIL b.flow.json', '  step 2 DETAIL: the screen differs', '    title: expected "a", got "b"']);
+});

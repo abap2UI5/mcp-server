@@ -7,7 +7,8 @@
   "bin": {
     "mcp-server": "server.mjs",
     "abap2ui5-mcp": "server.mjs",
-    "abap2ui5-unit": "scripts/ci-unit.mjs"
+    "abap2ui5-unit": "scripts/ci-unit.mjs",
+    "abap2ui5-flow": "scripts/ci-flow.mjs"
   },
   "scripts": {
     "start": "node server.mjs",
@@ -45,6 +46,7 @@
     "server.mjs",
     "lib/",
     "scripts/ci-unit.mjs",
+    "scripts/ci-flow.mjs",
     "action.yml",
     "README.md",
     "LICENSE"

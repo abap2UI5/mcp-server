@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Recorded flows: `flow_record`, `flow_run`, the `flows` stage of
+  `verify_app` / `verify_project`, and the `abap2ui5-flow` bin.** An agent
+  checked every event of an app once with `app_start` / `app_act`, and then
+  the knowledge was gone. A flow keeps that walk in a `*.flow.json`: the
+  steps (values, the event by name, the row by its content) and per screen
+  its essence - title, layer, field values, the events offered, table rows
+  and counts, messages, texts. Recording runs the steps three times and
+  asserts only what all runs showed; rows compare as a multiset; `ignore`
+  takes the rest. A file of snapshot facts rather than a generated ABAP test
+  class: the snapshot is what the agent verified, and a screen test in ABAP
+  needs a client double the framework is retiring. Checked on the flight
+  demo: a reordered table still passes, a changed popup title fails at that
+  step with the expected and the actual title.
+
 - **`build_static`: a rebuild is cheap and says what changed.** A
   self-contained site's UI5 was crawled from the CDN on every build (the
   site booted twice in Chromium) although it depends only on the release,

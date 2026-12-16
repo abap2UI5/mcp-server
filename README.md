@@ -260,6 +260,8 @@ fix it.
 | `remove_app` | Delete a dev app from the sandbox, or list the deployed ones | the sandbox (as deploy_app) |
 | `playground_link` | An app as a **link the person opens**: the browser playground runs the class in their browser tab, source beside it - the link carries the source itself (deflated into the URL fragment), nothing is built or uploaded here. From `file`, a folder (`path`) or `abap_source`; `view` editor, app or full | nothing |
 | `report_issue` | Draft a GitHub issue for a defect in abap2UI5 or its tools for the user to file: a prefilled new-issue link, the markdown, and similar open issues. Posts nothing | nothing (the issue search is GitHub's public one) |
+| `flow_record` | Keep a walk through an app as a test: the steps (values, event, row) run three times and written to a `*.flow.json` with what each screen showed - what differed between the runs left out, rows compared in any order | a build (same as run_app) |
+| `flow_run` | Replay recorded flows: per step whether the screen still shows what was recorded, and the differences | a build (same as run_app) |
 | `tool_help` | The full description of one tool and of each of its arguments - the long text `tools/list` leaves out to stay small | nothing |
 
 The descriptions `tools/list` carries are short on purpose: every client sends
@@ -657,6 +659,30 @@ the runner cannot see is what the open-abap runtime cannot model (see
 `pitfalls`, area `abap`); a test that passes here passes on the system short of
 that, and a `PARTIALLY IMPLEMENTED` test double has to implement every method
 the code under test calls, because the runtime generates no empty stubs.
+
+### Recorded flows
+
+A unit test checks a method; a **flow** checks what a person does with the
+app. `flow_record` keeps a walk the agent verified with `app_start` /
+`app_act` - the values filled, the events fired (by name), the row acted on
+(by its content) - and, per screen, what it showed: title, layer, field
+values by model path, the events offered, each table's row count and rows,
+messages, texts. The steps are run three times, a second apart, and what
+differed between the runs (a timestamp, a generated id) is not asserted;
+rows compare in any order; anything else that is noise by nature goes into
+the file's `ignore` list. Replaying fails on a recorded fact that is gone or
+different - a new field or button is no failure, an extra message or row is.
+Flows live in a `flows/` folder at the project root: `flow_run` replays them,
+`verify_app` (with `file`) and `verify_project` replay the ones of their apps
+as the stage `flows`, and in CI:
+
+```sh
+npx -p @abap2ui5/mcp-server abap2ui5-flow src     # deploy, build, replay flows/*.flow.json
+```
+
+It deploys into the sandbox an MCP session on the machine uses (fresh on a
+CI runner), exits 1 when a flow fails, 2 when nothing could be replayed, and
+writes a step summary under GitHub Actions.
 
 ## Resources
 
