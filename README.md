@@ -244,8 +244,8 @@ fix it.
 | `read_app` | Read a deployed dev app's source back, and whether the built backend already carries it | the sandbox (as deploy_app) |
 | `build_backend` | Get the transpiled Node backend: without a checkout `@abap2ui5/node-runtime` from npm and only the dev apps transpiled (seconds); with one `prebuilt` downloads the framework's released backend and `incremental` re-transpiles the dev apps on top; `prebuilt`/`transpile` clone the framework when asked to; `full` runs the corpus' e2e-build | nothing (npm), or abap2UI5 (`full` needs samples-controls) |
 | `build_log` | Page through the last build's full output — the error the result's short tail cut off | nothing (reads the record the last build left) |
-| `run_app` | Boot an app headless: status, real page errors, and a **screenshot**; optional start `params` (`{ "source": "demo" }` boots `?app_start=<class>&source=demo`) | a build (npm backend or abap2UI5 checkout); samples-controls serves UI5 locally when present, the CDN otherwise |
-| `interact_app` | Boot an app, then click, fill, press and wait through a short script — the **event branch**, photographed | a build (same as run_app) |
+| `run_app` | Boot an app headless: status, real page errors, and a **screenshot**; optional start `params` (`{ "source": "demo" }` boots `?app_start=<class>&source=demo`), `size` (`"390x844"`: a phone) and `save_to` (a folder for the picture) | a build (npm backend or abap2UI5 checkout); samples-controls serves UI5 locally when present, the CDN otherwise |
+| `interact_app` | Boot an app, then click, fill, press and wait through a short script — the **event branch**, photographed; `size` and `save_to` as in `run_app` | a build (same as run_app) |
 | `app_list` | The app classes the built backend can start — the deployed dev apps and the framework's own | a build (npm backend or abap2UI5 checkout) |
 | `app_start` | Start an app (optional start `params`, as run_app) and get its **agent snapshot**: fields (path, label, kind, value), actions (event + arguments), tables, messages — over the abap2UI5 JSON protocol, no browser; in an MCP Apps host also an interactive screen, with `format: "adaptive-card"` also an Adaptive Card | a build (same as run_app) |
 | `app_describe` | The current agent snapshot of a session, from memory — no roundtrip | a session from app_start |
@@ -254,11 +254,21 @@ fix it.
 | `run_unit_tests` | Run the deployed apps' test classes (on a checkout: or the whole transpiled tree) in the open-abap runtime: assertions, not pictures | a build (npm backend or abap2UI5 checkout) |
 | `verify_app` | The whole loop in one call — validate, deploy, build, unit, boot — stopping at the first stage that fails | what the stages need |
 | `verify_project` | The same loop for a FOLDER — deploy_folder, the lint with the project's own `abaplint.jsonc`, build, the unit tests of every class with a test include, the boot of its app — stopping at the first stage that fails | what the stages need |
-| `build_static` | A project folder as a **static site** (GitHub Pages): the framework and its classes transpiled, bundled for the browser, the whole backend running in the visitor's tab, starting the app you name | the npm backend (installed on first use), esbuild (installed on first use) |
+| `build_static` | A project folder as a **static site** (GitHub Pages): the framework and its classes transpiled, bundled for the browser, the whole backend running in the visitor's tab, starting the app you name. `self_contained` puts UI5 beside the page, for a host that loads from nowhere but itself (a page under a content security policy that names no CDN, such as a Claude artifact; an intranet), its UI5 cached between builds; `changes` names the files that differ from the build before | the npm backend (installed on first use), esbuild (installed on first use); `self_contained`: Chromium and the UI5 CDN at build time |
 | `migrate_report` | Convert the **user interface of a classic ABAP report** into an abap-cloud-gui app class (report2UI5, the logic copied as it is): the class files, the migration report (TODOs, what was not carried over), the refusals with `file:row:col`; `deploy: true` builds it here and answers its selection screen's agent snapshot | abap-cloud-gui (with `npm ci`); `deploy` also the popups and a build |
 | `backend` | `status` / `start` / `stop` / `restart` of the local express backend | a build (start/restart; status and stop always work) |
 | `remove_app` | Delete a dev app from the sandbox, or list the deployed ones | the sandbox (as deploy_app) |
+| `playground_link` | An app as a **link the person opens**: the browser playground runs the class in their browser tab, source beside it - the link carries the source itself (deflated into the URL fragment), nothing is built or uploaded here. From `file`, a folder (`path`) or `abap_source`; `view` editor, app or full | nothing |
 | `report_issue` | Draft a GitHub issue for a defect in abap2UI5 or its tools for the user to file: a prefilled new-issue link, the markdown, and similar open issues. Posts nothing | nothing (the issue search is GitHub's public one) |
+| `flow_record` | Keep a walk through an app as a test: the steps (values, event, row) run three times and written to a `*.flow.json` with what each screen showed - what differed between the runs left out, rows compared in any order | a build (same as run_app) |
+| `flow_run` | Replay recorded flows: per step whether the screen still shows what was recorded, and the differences | a build (same as run_app) |
+| `tool_help` | The full description of one tool and of each of its arguments - the long text `tools/list` leaves out to stay small | nothing |
+
+The descriptions `tools/list` carries are short on purpose: every client sends
+the whole list with every turn, so each sentence there is paid for in every
+request. The long text of each tool - edge cases, defaults, the answer fields -
+is one `tool_help { "tool": "<name>" }` away, and a failed call ends with that
+pointer. A test pins a budget per tool and for the whole list.
 
 `verify_app` is the loop in one call: validate, deploy, build, unit tests and
 boot, stopping at the first stage that fails and reporting every stage before
@@ -269,8 +279,19 @@ runs the test classes `deploy_app` wrote beside the app (a local
 `z2ui5_if_client` double, see the app guide's chapter 9) in the open-abap
 runtime and answers with assertions.
 
+The tools that judge one class - `validate_view`, `fix_view`,
+`screenshot_view`, `lint_abap`, `deploy_app`, `verify_app` - take its source
+as `abap_source`, or the path of its file as `file`: the class is then read
+from disk (with the `<name>.clas.testclasses.abap` beside it, for the tools
+that take test classes), so a class that is already a file is not sent
+again with every call. A path names a `.abap` file - or a `.xml` view, for
+the three view tools - absolute, or relative to the working directory or the
+workspace root. `fix_view` with `file` and `write: true` puts the corrected
+source back into that file.
+
 `validate_view` and `fix_view` judge a source by a project's
 `abap2ui5lint.jsonc`, found in this order: the `project_dir` the call names;
+the one above the `file` the source was read from, when there is one;
 the client's workspace root, when the client supports MCP roots (the first
 `file://` root that holds an `abap2ui5lint.jsonc`, else the first root - its
 config or none, never another repository's); the directory the server was
@@ -638,6 +659,73 @@ the runner cannot see is what the open-abap runtime cannot model (see
 `pitfalls`, area `abap`); a test that passes here passes on the system short of
 that, and a `PARTIALLY IMPLEMENTED` test double has to implement every method
 the code under test calls, because the runtime generates no empty stubs.
+
+### Recorded flows
+
+A unit test checks a method; a **flow** checks what a person does with the
+app. `flow_record` keeps a walk the agent verified with `app_start` /
+`app_act` - the values filled, the events fired (by name), the row acted on
+(by its content) - and, per screen, what it showed: title, layer, field
+values by model path, the events offered, each table's row count and rows,
+messages, texts. The steps are run three times, a second apart, and what
+differed between the runs (a timestamp, a generated id) is not asserted;
+rows compare in any order; anything else that is noise by nature goes into
+the file's `ignore` list. Replaying fails on a recorded fact that is gone or
+different - a new field or button is no failure, an extra message or row is.
+Flows live in a `flows/` folder at the project root: `flow_run` replays them,
+`verify_app` (with `file`) and `verify_project` replay the ones of their apps
+as the stage `flows`, and in CI:
+
+```sh
+npx -p @abap2ui5/mcp-server abap2ui5-flow src     # deploy, build, replay flows/*.flow.json
+```
+
+It deploys into the sandbox an MCP session on the machine uses (fresh on a
+CI runner), exits 1 when a flow fails, 2 when nothing could be replayed, and
+writes a step summary under GitHub Actions.
+
+### A preview in every pull request
+
+Two reusable workflows comment on a pull request with, for each app class
+it changes, a browser-playground link and pictures of the running app
+before and after the change - built without a system, like everything here.
+They are two because one of them runs the pull request's code: that one
+(`pr-preview-build.yml`) runs on `pull_request` - read-only, no secrets,
+also for a fork - and uploads a manifest and the pictures; the other
+(`pr-preview-comment.yml`) runs on `workflow_run`, never runs the pull
+request's code, checks the artifact as data, pushes the pictures to a branch
+of the repository (`abap2ui5-previews`; a comment shows a picture only by
+URL) and writes one comment, updated on each push. `pull_request_target` is
+not used.
+
+```yaml
+# .github/workflows/preview.yml
+name: abap2UI5 preview
+on: pull_request
+jobs:
+  build:
+    uses: abap2UI5/mcp-server/.github/workflows/pr-preview-build.yml@v1
+```
+
+```yaml
+# .github/workflows/preview-comment.yml - active once it is on the default branch
+name: abap2UI5 preview comment
+on:
+  workflow_run:
+    workflows: [abap2UI5 preview]
+    types: [completed]
+jobs:
+  comment:
+    uses: abap2UI5/mcp-server/.github/workflows/pr-preview-comment.yml@v1
+    permissions: { contents: write, pull-requests: write, actions: read }
+```
+
+A playground link carries the class's source. `links: auto` (the default)
+puts links in on a public repository and leaves them out on a private one,
+saying so; `always` and `never` decide it. Both workflows run the
+`abap2ui5-preview` bin of this package (`server` names the npm spec,
+default the latest release); `abap2ui5-preview shoot` and `comment` are what
+they run, at a terminal too.
 
 ## Resources
 

@@ -2,6 +2,141 @@
 
 ## Unreleased
 
+- **A preview in every pull request: `pr-preview-build.yml`,
+  `pr-preview-comment.yml` and the `abap2ui5-preview` bin.** For each app
+  class a pull request changes, a comment with the browser-playground link
+  and the running app's start screen before and after. Split in two
+  reusable workflows so that the one running the pull request's code has a
+  read-only token (`pull_request`, forks included) and the one with write
+  access (`workflow_run`) treats its artifact as data - manifest and
+  pictures checked field by field, the pull request number believed only
+  when its head is the commit that was built. Pictures go to a branch of
+  the repository; on a private repository the links (which carry the
+  source) are left out unless `links: always`. Run locally on the flight
+  demo; the workflows have not run on GitHub yet.
+
+- **Recorded flows: `flow_record`, `flow_run`, the `flows` stage of
+  `verify_app` / `verify_project`, and the `abap2ui5-flow` bin.** An agent
+  checked every event of an app once with `app_start` / `app_act`, and then
+  the knowledge was gone. A flow keeps that walk in a `*.flow.json`: the
+  steps (values, the event by name, the row by its content) and per screen
+  its essence - title, layer, field values, the events offered, table rows
+  and counts, messages, texts. Recording runs the steps three times and
+  asserts only what all runs showed; rows compare as a multiset; `ignore`
+  takes the rest. A file of snapshot facts rather than a generated ABAP test
+  class: the snapshot is what the agent verified, and a screen test in ABAP
+  needs a client double the framework is retiring. Checked on the flight
+  demo: a reordered table still passes, a changed popup title fails at that
+  step with the expected and the actual title.
+
+- **`build_static`: a rebuild is cheap and says what changed.** A
+  self-contained site's UI5 was crawled from the CDN on every build (the
+  site booted twice in Chromium) although it depends only on the release,
+  the libraries, the languages and the namespaces the views name. That set
+  is now cached in the workspace by exactly those, and a rebuild into the
+  same folder keeps it in place (`ui5.cached`). The answer's new `changes`
+  lists the files changed, added and removed since the build before - what
+  a published copy needs again. The flight demo: 28 s for the first build,
+  4 s after an edit, `changes.changed: ["app.js"]`.
+  A UI5 script carrying a literal U+FFFD (sap-ui-core.js does) is stored
+  with the `\uFFFD` escape: the artifact publisher refused the file.
+
+- **The tool list is less than half its size; the long text is `tool_help`.**
+  Every client sends `tools/list` with every turn, and it had grown to about
+  72,000 characters of JSON - some 18,000 tokens in every request of every
+  session, most of them edge cases an agent needs once. The descriptions
+  now say what picks the tool and how to call it (about 30,000 characters
+  for the whole list, the new tool included); nothing was dropped: the
+  previous text of every tool and argument is kept in `lib/tool-help.mjs`
+  and answered by the new tool `tool_help { "tool": "<name>" }`, and a
+  failed call ends with a pointer to it. `test/tool-budget.test.mjs` pins
+  the budgets so the list does not grow back.
+
+- **New tool `playground_link`: an app as a link the person opens.** The
+  server could show an app to the AGENT (`run_app`, a picture) and had no
+  way to show it to the person the agent works for. abap2UI5/browser-
+  playground runs a class in a browser tab, and its share link carries the
+  source in the URL fragment - one version character, then base64url of the
+  raw deflate of a JSON array of files. `playground_link` writes that link
+  from `file` (the includes beside the class come along), a folder (`path`,
+  at most 40 files) or `abap_source`: no build, no upload, an answer in
+  milliseconds. The start class is first, as the playground wants it - the
+  one named, else the one class implementing `z2ui5_if_app`, never a guess.
+  `view` is editor, app or full; past 2000 characters `long` is true, where
+  some chat clients cut a URL. A set the playground would open on its own
+  sample instead (a name it does not take, an include without its class) is
+  refused here. Checked against the playground itself: the link of a
+  table-and-popup class booted there, showed its rows and opened the popup.
+
+- **`run_app` and `interact_app`: `size` and `save_to`.** Both booted an app
+  in a 1280x800 window and nothing else, so a phone layout could only be
+  looked at as a reconstructed view (`screenshot_view`), never as the
+  running app; and their pictures went to the screenshot dir under the
+  temp folder, which the person the agent works for does not browse.
+  `size: "390x844"` boots the app in a window of that size (a kept
+  `browser_session` is resized, nothing reboots); `save_to: "<folder>"`
+  writes the pictures - the final one and those of `screenshot` steps -
+  into a folder of the caller's as well, created when missing, and the
+  answer lists them under `saved`.
+
+- **The snapshot reads a `parts` binding.** `{ parts: ['PRICE',
+  'CURRENCY'], type: 'sap.ui.model.type.Currency' }` - how a price, a
+  quantity with its unit or a date range is bound - was "computed in the
+  browser": the table cell of `app_start` / `app_act` was `null` and a
+  form showed the unit alone ("Price: EUR"). A parts list whose entries are
+  paths is now its parts' model values with a blank between them
+  (`"422.94 USD"` - the values, not the formatted text); one with a
+  formatter, or an entry that is no path, stays computed. A unit that the
+  number's binding already carries is said once, and a display control
+  names its own first property as a table cell: an `ObjectIdentifier` is
+  its `title` (it was its `text`, the line under it), so the column is
+  named after the field the title is bound to.
+
+- **`setup_status` says when the working directory is a checkout it does
+  not read.** A checkout is found beside the server's own folder or through
+  its env var, never by where the server was started - so a server started
+  inside the framework repository answered `missing` (or a mirror) for the
+  repository the agent was standing in. The entry now carries
+  `workingDirectory` and a hint: what is read instead, the variable to set,
+  and for the framework what it means - apps run on the published runtime,
+  not on the sources in the working directory.
+
+- **`file` instead of `abap_source`.** `validate_view`, `fix_view`,
+  `screenshot_view`, `lint_abap`, `deploy_app` and `verify_app` take the
+  path of the class file in place of its source: the class is read from
+  disk - with the `.clas.testclasses.abap` beside it, where the tool takes
+  test classes - so an agent that wrote the file does not send it again
+  with every check, and what is checked is what is in the file. A path
+  names a `.abap` file (or a `.xml` view for the three view tools), absolute
+  or relative to the working directory or the workspace root; a link to
+  another kind of file, a folder, an empty file and one over 2 MB are
+  refused, and so is `file` together with `abap_source`. The answer says
+  `readFrom`. The `abap2ui5lint.jsonc` above the file judges it
+  (`configFrom: file`, after a `project_dir`). `fix_view` with `file` and
+  `write: true` writes the corrected source back and answers `written`
+  instead of `source`. `abap_source` is no longer `required` in the three
+  schemas that said so; a call with neither is refused by name.
+
+- **`build_static` can carry UI5: `self_contained`.** A static site loaded
+  UI5 from the CDN, so it stayed blank wherever a page may load from nowhere
+  but itself - under a content security policy that names no CDN (a Claude
+  artifact), on an intranet without a route out. With `self_contained: true`
+  the build runs the site once in a headless browser, keeps every UI5 file
+  it loads under the site's `resources/`, adds the libraries the project's
+  view namespaces name (and `libs`), the texts and locale data of
+  `languages` (default `en`), and boots the site a second time with every
+  other host refused: the answer carries `ui5` (`version`, `files`, `bytes`,
+  `libraries`, `languages`, and `missing` / `notLoaded` when something was
+  asked for and not there). The page of such a site asks for UI5's
+  `.properties` texts as `.properties.txt` (an artifact host answers 415 to
+  the real name), drops the preconnect to the CDN and sets UI5's
+  `frameOptions` to `allow` - under `trusted`, which the framework's page
+  asks for, UI5 locks a page that another origin frames, and every click
+  lands on a block layer. Run end to end with a table-and-popup app: 27 UI5
+  files (9.4 MB) beside the 5 MB bundle, opened in an artifact viewer with
+  the search, the row click and the popup working and no request leaving
+  the site. A build without the flag is unchanged.
+
 - **`abap2ui5-unit` exits 2 when its narrowing runs nothing.** A `--class`
   naming a class without a `*.clas.testclasses.abap` logged "nothing to run"
   and exited 0, and a `--method` that no test method of the class answers to

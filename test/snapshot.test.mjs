@@ -791,3 +791,51 @@ test('MODEL.__WINDOW of a backend up to 1.152.0 is ignored like any attribute no
   assert.match(s.unsupported[0], /^frontend action BINDING_CALL\("t", "items", "sort", "A"\) on Button "Sort" \(main\) - runs in the browser only$/);
   assert.ok(!JSON.stringify(s).includes('__WINDOW'));
 });
+
+// ------------------------------------------------- parts bindings ----
+
+test('parseBinding reads a parts list as its parts - and leaves one it cannot read computed', () => {
+  const price = parseBinding("{ parts: [ { path: 'PRICE' }, { path: 'CURRENCY' } ], type: 'sap.ui.model.type.Currency', formatOptions: { showMeasure: false } }");
+  assert.equal(price.kind, 'composite');
+  assert.equal(price.list, true);
+  assert.equal(price.type, 'sap.ui.model.type.Currency');
+  assert.deepEqual(price.parts.map((p) => p.text ?? p.path), ['PRICE', ' ', 'CURRENCY']);
+  assert.ok(price.parts.filter((p) => p.path).every((p) => p.relative));
+  const short = parseBinding("{parts:['/S/PRICE',{path:'dev>/UNIT'}]}");
+  assert.deepEqual(short.parts.map((p) => p.text ?? `${p.model}>${p.path}`), ['>/S/PRICE', ' ', 'dev>/UNIT']);
+  assert.equal(short.type, undefined);
+  const around = parseBinding("Total: { parts: ['A', 'B'] }!");
+  assert.deepEqual(around.parts.map((p) => p.text ?? p.path), ['Total: ', 'A', ' ', 'B', '!']);
+  for (const computed of [
+    "{ parts: ['A', 'B'], formatter: '.fmt' }",
+    "{ parts: [ { path: 'A', formatter: '.f' } ] }",
+    "{ parts: [ { value: 3 }, 'A' ] }",
+    "{ parts: ['A' }",
+    '{ parts: [] }',
+  ]) {
+    const b = parseBinding(computed);
+    assert.equal(b.kind, 'composite', computed);
+    assert.ok(b.parts.length === 1 && b.parts[0].computed !== undefined, `${computed} stays computed`);
+  }
+});
+
+test('a typed parts binding is the parts\' values: a table cell, a text beside its unit said once', () => {
+  const price = "{ parts: [ 'PRICE', 'CURRENCY' ], type: 'sap.ui.model.type.Currency', formatOptions: { showMeasure: false } }";
+  const detail = "{ parts: [ '/S/PRICE', '/S/CURRENCY' ], type: 'sap.ui.model.type.Currency' }";
+  const s = buildSnapshot({
+    response: respond(view(
+      '<Table items="{/T}"><columns><Column><Text text="Airline"/></Column><Column><Text text="Price"/></Column></columns>'
+      + `<items><ColumnListItem><cells><ObjectIdentifier title="{NAME}" text="{ID} {NO}"/><ObjectNumber number="${price}" unit="{CURRENCY}"/></cells></ColumnListItem></items></Table>`
+      + `<ObjectNumber number="${detail}" unit="{/S/CURRENCY}"/><ObjectNumber number="{/S/SEATS}" unit="seats"/>`,
+    ), {
+      T: [{ NAME: 'Lufthansa', ID: 'LH', NO: '0400', PRICE: 666, CURRENCY: 'EUR' }, { NAME: 'Delta', ID: 'DL', NO: '0106', PRICE: null, CURRENCY: 'USD' }],
+      S: { PRICE: 611.01, CURRENCY: 'USD', SEATS: 13 },
+    }),
+  });
+  const [t] = s.tables;
+  assert.deepEqual(t.columns, [{ name: 'NAME', label: 'Airline' }, { name: 'COL2', label: 'Price' }], 'an ObjectIdentifier is its title');
+  assert.deepEqual(t.rows, [{ NAME: 'Lufthansa', COL2: '666 EUR' }, { NAME: 'Delta', COL2: 'USD' }], 'a part without a value leaves no blank');
+  assert.deepEqual(t.editableCells, [], 'never editable');
+  assert.deepEqual(s.texts, ['611.01 USD', '13 seats'], 'the unit the number carries is not said twice');
+  assert.deepEqual(s.unsupported, []);
+});

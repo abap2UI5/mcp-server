@@ -134,5 +134,13 @@ const help = await run(['--yes', '-p', spec, 'abap2ui5-unit', '--help']);
 expect(help.code === 0 && /abap2ui5-unit/.test(help.out), 'npx --yes -p <tarball> abap2ui5-unit --help prints its usage',
   `exit ${help.code}\n${(help.err || help.out).slice(-1500)}`);
 
+const flowHelp = await run(['--yes', '-p', spec, 'abap2ui5-flow', '--help']);
+expect(flowHelp.code === 0 && /abap2ui5-flow/.test(flowHelp.out), 'npx --yes -p <tarball> abap2ui5-flow --help prints its usage',
+  `exit ${flowHelp.code}\n${(flowHelp.err || flowHelp.out).slice(-1500)}`);
+
+const previewHelp = await run(['--yes', '-p', spec, 'abap2ui5-preview', '--help']);
+expect(previewHelp.code === 0 && /abap2ui5-preview/.test(previewHelp.out), 'npx --yes -p <tarball> abap2ui5-preview --help prints its usage',
+  `exit ${previewHelp.code}\n${(previewHelp.err || previewHelp.out).slice(-1500)}`);
+
 fs.rmSync(cwd, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

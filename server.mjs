@@ -51,7 +51,7 @@ import { searchExamples, exampleSummary, catalogueFiles, findExample } from './l
 import { searchPitfalls } from './lib/pitfalls.mjs';
 import { readGuide, sliceGuide, guideChapters, guideFile, GUIDE_PATH } from './lib/guide.mjs';
 import { readApiParsed, searchApi, apiSummary, apiFile, API_PATH, splitByName } from './lib/api.mjs';
-import { parseSizes, screenshotSource } from './lib/screenshot.mjs';
+import { parseSizes, parseSize, saveShots, screenshotSource } from './lib/screenshot.mjs';
 import { resolveSamplesControls, resolveAppTemplate, importViewCheck, SERVER_ROOT, workspaceRoot } from './lib/repos.mjs';
 import { searchDocs, docsRoot } from './lib/docs.mjs';
 import { readAddons, findAddon, addonsOverview, addonsSearchAnswer, addonDetail } from './lib/addons.mjs';
@@ -60,11 +60,15 @@ import { agentTargetProblem, planAgentSetup, writePlan, pinProblems, pinWarning,
 import { fixSource } from './lib/fixview.mjs';
 import { lintOptionsFor } from './lib/lintopts.mjs';
 import { createRootsTracker } from './lib/roots.mjs';
+import { FILE_TOOLS, sourceFromFile, resolveSourceFile, writeSourceFile } from './lib/source-file.mjs';
+import { playgroundLink, filesOfFolder, classOf as playgroundClassOf, VIEWS as PLAYGROUND_VIEWS, LINK_LONG } from './lib/playground-link.mjs';
 import { withRenderFallback, renderSkippedNote, warmThenCold, validateHint, bySeverity } from './lib/validate.mjs';
 import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer, IMAGE_BUDGET } from './lib/budget.mjs';
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
 import { closeLintWorker } from './lib/lint-host.mjs';
 import { TOOLS } from './lib/tools.mjs';
+import { TOOL_HELP, toolHelp, helpPointer } from './lib/tool-help.mjs';
+import { runFlow, recordFlow, parseFlow, flowFiles, flowsDirOf, FLOW_SUFFIX } from './lib/flow.mjs';
 import { annotate, TOOL_ANNOTATIONS, SYSTEM_TOOL_ANNOTATIONS } from './lib/annotations.mjs';
 import { serverInstructions } from './lib/instructions.mjs';
 import { explainRemoved } from './lib/removed-api.mjs';
@@ -128,6 +132,28 @@ import { writeConfig, describeWrite, writeDisabledMessage, writeClass, activateC
 
 function text(s) {
   return { content: [{ type: 'text', text: typeof s === 'string' ? s : JSON.stringify(s, null, 2) }] };
+}
+
+/** `saved` of an answer whose call named `save_to`: the pictures written into that folder (lib/screenshot.mjs
+ *  saveShots), under the name they have in the screenshot dir - or `<class>-<n>` for one that was not saved there. */
+function savedTo(dir, cls, shots) {
+  if (dir === undefined || dir === null || dir === '') return {};
+  const named = shots.filter((x) => x && x.base64).map((x, i) => ({
+    name: x.path ? path.basename(x.path) : `${cls}-${x.step !== undefined ? `step${x.step}` : i + 1}.png`,
+    base64: x.base64,
+  }));
+  try {
+    return { saved: saveShots(dir, named) };
+  } catch (e) {
+    return { savedProblem: String((e && e.message) || e) };
+  }
+}
+
+/** `readFrom` (and `testclassesFrom`) of an answer whose source came from `file` (lib/source-file.mjs). */
+function readFrom(ctx) {
+  const f = ctx && ctx.sourceFile;
+  if (!f || !f.path) return {};
+  return { readFrom: f.path, ...(f.testclassesFrom ? { testclassesFrom: f.testclassesFrom } : {}) };
 }
 
 function toolError(message) {
@@ -576,6 +602,42 @@ function pageWithin(items, args, same) {
       ...(next < items.length ? { more: `${items.length - next} more - call again with offset: ${next} ${same}` } : {}),
     },
   };
+}
+
+/* Replay flow files (lib/flow.mjs) on the local backend: each one parsed,
+ * started with its params and walked. `onlyApps` (upper-case class names)
+ * keeps the flows of those apps. Answers { ok, flows, skipped }. */
+async function replayFlows(files, { onlyApps = null, signal } = {}) {
+  await startBackend();
+  const client = await agentClient();
+  const flows = [];
+  const skipped = [];
+  for (const file of files) {
+    let flow;
+    try {
+      flow = parseFlow(fs.readFileSync(file, 'utf8'), file);
+    } catch (e) {
+      flows.push({ file, ok: false, error: String((e && e.message) || e) });
+      continue;
+    }
+    if (onlyApps && !onlyApps.includes(flow.app.toUpperCase())) {
+      skipped.push({ file, app: flow.app });
+      continue;
+    }
+    const res = await runFlow(client, flow, { signal, query: startParams(flow.params) });
+    flows.push({ file, ...(flow.name ? { name: flow.name } : {}), ...res });
+  }
+  return { ok: flows.every((f) => f.ok), flows, ...(skipped.length ? { skipped } : {}) };
+}
+
+/* The verify stage over the flows of a project folder: none found is a skip. */
+async function flowStage(from, apps, signal) {
+  const dir = from ? flowsDirOf(from) : null;
+  const files = dir ? flowFiles(dir) : [];
+  if (!files.length) return { skipped: dir ? `no *${FLOW_SUFFIX} in ${dir}` : 'no flows folder at or above the project (flow_record writes one)' };
+  const res = await replayFlows(files, { onlyApps: apps.map((a) => a.toUpperCase()), signal });
+  if (!res.flows.length) return { skipped: `no flow in ${dir} is for ${apps.join(', ')}` };
+  return { dir, ...res };
 }
 
 async function handle(name, args = {}, ctx = {}) {
@@ -1153,6 +1215,9 @@ async function handle(name, args = {}, ctx = {}) {
     case 'deploy_app': {
       const miss = missingSandbox();
       if (miss) return miss;
+      if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class: CLASS ... DEFINITION + IMPLEMENTATION)');
+      }
       // the name is in the source: taken from there when it was left out
       if ((args.class_name === undefined || args.class_name === null || args.class_name === '') && typeof args.abap_source === 'string') {
         const inferred = classNameFromSource(args.abap_source);
@@ -1168,7 +1233,7 @@ async function handle(name, args = {}, ctx = {}) {
         description: args.description,
         testclasses: args.testclasses,
       });
-      const reply = { deployed: res.class, file: res.abapPath, ...(res.testclassesPath ? { testclasses: res.testclassesPath } : {}) };
+      const reply = { deployed: res.class, file: res.abapPath, ...(res.testclassesPath ? { testclasses: res.testclassesPath } : {}), ...readFrom(ctx) };
       if (args.lint !== false) {
         /* Progress around the lint when the client asked for it: abaplint can
          * take a minute over the whole corpus and prints nothing until its
@@ -1205,7 +1270,7 @@ async function handle(name, args = {}, ctx = {}) {
       const miss = missingSandbox();
       if (miss) return miss;
       if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
-        return toolError('abap_source is required: the full source of the class (CLASS ... DEFINITION + IMPLEMENTATION)');
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class: CLASS ... DEFINITION + IMPLEMENTATION)');
       }
       const cls = args.class_name || classNameFromSource(args.abap_source);
       if (!cls) {
@@ -1225,7 +1290,7 @@ async function handle(name, args = {}, ctx = {}) {
         restoreClass(cls, before);
       }
       if (lint.aborted) return toolError('lint_abap cancelled during the lint - the sandbox is as it was');
-      const reply = { class: cls, ok: lint.ok, issues: lint.issues };
+      const reply = { class: cls, ...readFrom(ctx), ok: lint.ok, issues: lint.issues };
       if (!lint.ok) {
         const removed = await explainRemoved(reply);
         reply.hint = 'fix the findings and lint again' + (removed ? ` - ${removed}` : '');
@@ -1234,6 +1299,45 @@ async function handle(name, args = {}, ctx = {}) {
       }
       reply.note = 'nothing was deployed: the dev sandbox is as it was before this call';
       return text(reply);
+    }
+    case 'playground_link': {
+      const view = oneOf(args.view, { name: 'view', allowed: PLAYGROUND_VIEWS, dflt: 'editor' });
+      const fromFile = ctx.sourceFile && ctx.sourceFile.path;
+      let files;
+      let skipped = [];
+      if (args.path !== undefined && args.path !== null && args.path !== '') {
+        if (args.abap_source) return toolError(`pass ${fromFile ? 'file' : 'abap_source'} or path, not both`);
+        ({ files, skipped } = filesOfFolder(args.path));
+        if (!files.length) return toolError(`no ABAP object under ${path.resolve(args.path)} - a link carries .clas.abap and .intf.abap files, their includes, .tabl.xml and .tabu.json`);
+      } else if (typeof args.abap_source === 'string' && args.abap_source.trim()) {
+        const cls = fromFile ? null : playgroundClassOf(args.abap_source);
+        if (!fromFile && !cls) return toolError('the source defines no class (no `CLASS <name> DEFINITION`) - the playground starts a class');
+        // a file keeps the name it has; the includes beside a class file travel with it
+        const name = fromFile ? path.basename(fromFile).toLowerCase() : `${cls}.clas.abap`;
+        files = [{ name, source: args.abap_source }];
+        if (fromFile && /\.clas\.abap$/i.test(fromFile)) {
+          for (const include of ['testclasses', 'locals_def', 'locals_imp']) {
+            const at = fromFile.replace(/\.clas\.abap$/i, `.clas.${include}.abap`);
+            if (fs.existsSync(at) && fs.statSync(at).isFile()) {
+              files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
+            }
+          }
+        }
+      } else {
+        return toolError('pass file (the class file), path (a folder of ABAP objects) or abap_source');
+      }
+      const link = playgroundLink({ files, startClass: args.class_name || null, view });
+      return text({
+        ...link,
+        ...readFrom(ctx),
+        ...(skipped.length ? { skipped: skipped.slice(0, 30), ...(skipped.length > 30 ? { skippedMore: skipped.length - 30 } : {}) } : {}),
+        ...(link.long
+          ? { note: `the link is ${link.length} characters: some chat clients and mail programs cut a URL past ${LINK_LONG}, and a cut link opens the playground's own sample - `
+            + 'hand it over as a clickable link rather than as text to copy, or use view "full" in an artifact / build_static for a site' }
+          : {}),
+        next: `give the person the url: it opens ${link.startClass} running in their browser, ${view === 'editor' ? 'with its source beside it' : 'without the editor'}. `
+          + 'Nothing was built or checked here - verify_app says whether the class is right. The link carries the source: whoever gets it has the code.',
+      });
     }
     case 'report_issue': {
       const repo = oneOf(args.repo, { name: 'repo', allowed: Object.keys(ISSUE_REPOS) });
@@ -1342,7 +1446,7 @@ async function handle(name, args = {}, ctx = {}) {
     case 'validate_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
       /* All through the linter's public surface (its package exports map):
        * checkFiles carries the render pool, the helper-method skip and the
        * render-error waivers; findings/config carry severity and project
@@ -1445,13 +1549,18 @@ async function handle(name, args = {}, ctx = {}) {
         ...(renderSkipped ? { renderSkipped } : {}),
         config: configFile || undefined,
         ...(configFrom ? { configFrom } : {}),
+        ...readFrom(ctx),
         hint: validateHint(counts, findings),
       });
     }
     case 'fix_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
+      const wantsWrite = args.write === true;
+      if (wantsWrite && !(ctx.sourceFile && ctx.sourceFile.path)) {
+        return toolError('write: true puts the corrected source back into the file it was read from - pass file with it');
+      }
       const lib = await importViewCheck('.');
       /* ./fix is newer than the linter's other exports; a checkout without it
        * gets an actionable sentence and validate_view stays untouched. */
@@ -1474,9 +1583,14 @@ async function handle(name, args = {}, ctx = {}) {
         xml: args.xml,
         opt,
       });
+      /* `write` puts the corrected source back where `file` read it; the
+       * answer then names the file instead of carrying the source */
+      const written = wantsWrite && res.applied && typeof res.source === 'string'
+        ? writeSourceFile(ctx.sourceFile.path, res.source, { bom: ctx.sourceFile.bom })
+        : null;
       /* the corrected source is the answer's point and goes whole; the
        * findings around it get what room is left (lib/budget.mjs) */
-      const room = Math.max(10_000, ANSWER_BUDGET - 10_000 - sizeOf(res.source || ''));
+      const room = Math.max(10_000, ANSWER_BUDGET - 10_000 - (written ? 0 : sizeOf(res.source || '')));
       const fixedFit = fitFindings(res.fixed, { budget: Math.floor(room / 3) });
       const { severityOf: sevOf, severityRank: sevRank } = await importViewCheck('./findings');
       const rank = (f) => sevRank(sevOf(f));
@@ -1490,16 +1604,19 @@ async function handle(name, args = {}, ctx = {}) {
         ...(remainingFit.cut ? { remainingCut: `${remainingFit.cut} more remaining finding(s) did not fit one answer - validate_view the corrected source for them` } : {}),
         config: configFile || undefined,
         ...(configFrom ? { configFrom } : {}),
-        source: res.source,
-        note: res.applied
-          ? 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make'
-          : 'no finding carried a mechanical fix — the findings under `remaining` need decisions, not renames',
+        ...readFrom(ctx),
+        ...(written ? { written } : { source: res.source }),
+        note: !res.applied
+          ? 'no finding carried a mechanical fix — the findings under `remaining` need decisions, not renames'
+          : written
+            ? `the corrected source was written to ${written}; the remaining findings need decisions a mechanical fix cannot make`
+            : 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make',
       });
     }
     case 'screenshot_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
       /* The linter's own `--screenshot` runtime, through the package exports
        * map like every other call into it: same reconstruction the gate
        * clears, same render harness, same theme compilation. Nothing about
@@ -1661,6 +1778,9 @@ async function handle(name, args = {}, ctx = {}) {
       });
     }
     case 'verify_app': {
+      if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class)');
+      }
       if ((args.class_name === undefined || args.class_name === null || args.class_name === '') && typeof args.abap_source === 'string') {
         args = { ...args, class_name: classNameFromSource(args.abap_source) || '' };
       }
@@ -1688,14 +1808,14 @@ async function handle(name, args = {}, ctx = {}) {
       /* each stage is fitted alone; together they are fitted again
        * (lib/budget.mjs fitVerifyStages) */
       const done = (stoppedAt, extra) => ({
-        ...text({ ok: !stoppedAt, ...(stoppedAt ? { stoppedAt } : {}), stages: fitVerifyStages(stages), ...(extra || {}) }),
+        ...text({ ok: !stoppedAt, ...(stoppedAt ? { stoppedAt } : {}), ...readFrom(ctx), stages: fitVerifyStages(stages), ...(extra || {}) }),
         ...(stoppedAt ? { isError: true } : {}),
       });
       // 1. validate - skipped, not failed, without a linter checkout
       if (missingSiblingMessage('linter')) {
         stages.validate = { skipped: missingSiblingMessage('linter') };
       } else {
-        const v = await handle('validate_view', { abap_source: args.abap_source, render: args.render, project_dir: args.project_dir, explain: true }, ctx);
+        const v = await handle('validate_view', { abap_source: args.abap_source, file: args.file, render: args.render, project_dir: args.project_dir, explain: true }, ctx);
         const vok = result('validate', v);
         if (!vok || stages.validate.ok === false) return done('validate');
       }
@@ -1712,7 +1832,10 @@ async function handle(name, args = {}, ctx = {}) {
       } else {
         stages.unit = { skipped: 'no testclasses given' };
       }
-      // 5. boot
+      // 5. flows - the recorded walks through this app (lib/flow.mjs), found above its file
+      stages.flows = await flowStage(ctx.sourceFile && ctx.sourceFile.path, [args.class_name], ctx.signal);
+      if (stages.flows.ok === false) return done('flows');
+      // 6. boot
       if (args.boot === false) {
         stages.boot = { skipped: 'boot: false' };
         return done(null);
@@ -1745,12 +1868,35 @@ async function handle(name, args = {}, ctx = {}) {
       if (args.ui5 !== undefined && args.ui5 !== null && !/^\d+\.\d+\.\d+$/.test(String(args.ui5))) {
         return toolError(`ui5 must be a release like 1.136.11, not '${String(args.ui5).slice(0, 40)}'`);
       }
+      const selfContained = args.self_contained === true;
+      const named = (value, what, shape) => {
+        if (value === undefined || value === null) return [];
+        if (!Array.isArray(value) || value.length > 30 || value.some((v) => typeof v !== 'string' || !shape.test(v))) {
+          throw new Error(`${what} - not ${JSON.stringify(value).slice(0, 80)}`);
+        }
+        return [...new Set(value)];
+      };
+      let libs;
+      let languages;
+      try {
+        libs = named(args.libs, 'libs is a list of UI5 library names, e.g. ["sap.ui.table"]', /^sap(\.[a-z][A-Za-z0-9_]*){1,5}$/);
+        languages = named(args.languages, 'languages is a list of language codes, e.g. ["en", "de"]', /^[a-z]{2}$/);
+      } catch (e) {
+        return toolError(e.message);
+      }
+      if (!selfContained && (libs.length || languages.length)) {
+        return toolError('libs and languages name what a self-contained site carries - pass self_contained: true with them');
+      }
       const out = args.out ? path.resolve(args.out) : path.join(path.dirname(scan.root), 'site');
       const report = progressReporter(ctx);
       staticBuilding = true;
       let res;
       try {
-        res = await buildStatic({ dir: scan.root, startClass: start, out, ui5: args.ui5 || null, minify: args.minify !== false, onLine: report || (() => {}), signal: ctx.signal });
+        res = await buildStatic({
+          dir: scan.root, startClass: start, out, ui5: args.ui5 || null, minify: args.minify !== false,
+          selfContained, libs, languages: languages.length ? languages : ['en'],
+          onLine: report || (() => {}), signal: ctx.signal,
+        });
       } finally {
         staticBuilding = false;
       }
@@ -1759,7 +1905,14 @@ async function handle(name, args = {}, ctx = {}) {
         ...res,
         next: `serve ${res.out} with any static server and open it (not as file://: the page fetches its wasm) - e.g. npx --yes http-server ${res.out}; `
           + 'for GitHub Pages commit the folder (its .nojekyll included) to the branch or folder Pages serves. '
-          + `The page starts ${res.startClass}; ?app_start=<class> starts another class of the build.`,
+          + `The page starts ${res.startClass}; ?app_start=<class> starts another class of the build.`
+          + (res.selfContained
+            ? ' The site loads nothing from another host: it can be published where a content security policy names no CDN - as a Claude artifact, '
+              + 'publish the folder\'s files (index.html, app.js, the wasm, css/ and resources/; not the dot files).'
+            : '')
+          + (res.changes
+            ? ' A copy published before needs only the files under `changes` again (and the removed ones taken away).'
+            : ''),
       });
     }
     case 'verify_project': {
@@ -1846,7 +1999,10 @@ async function handle(name, args = {}, ctx = {}) {
       } else {
         stages.unit = { skipped: 'no class of the folder has a .clas.testclasses.abap' };
       }
-      // 5. boot
+      // 5. flows - the recorded walks through the folder's apps (lib/flow.mjs)
+      stages.flows = await flowStage(scan.root, scan.objects.filter((o) => o.type === 'clas').map((o) => o.name), ctx.signal);
+      if (stages.flows.ok === false) return done('flows');
+      // 6. boot
       if (!boot) {
         stages.boot = { skipped: args.boot === false ? 'boot: false' : 'no class of the folder implements z2ui5_if_app' };
         return done(null);
@@ -1857,6 +2013,61 @@ async function handle(name, args = {}, ctx = {}) {
       const reply = done(rok && stages.boot.ok !== false ? null : 'boot');
       if (image) reply.content.push(image);
       return reply;
+    }
+    case 'flow_record': {
+      // a walk through the app, run three times, written down with what stayed the same (lib/flow.mjs)
+      if (typeof args.file !== 'string' || !args.file.endsWith(FLOW_SUFFIX)) {
+        return toolError(`file is required and ends in ${FLOW_SUFFIX}, e.g. flows/search-and-detail${FLOW_SUFFIX} at the project root - verify_app and verify_project replay the flows folder at or above the class`);
+      }
+      if (!Array.isArray(args.steps)) return toolError('steps is required: [{ values?, event?, row?, args? }, ...] - what you did with app_act, in order ([] for the start screen alone)');
+      const miss = missingBackend();
+      if (miss) return miss;
+      if (!backendBuilt()) return toolError('backend not built - deploy the app and build_backend first');
+      const cls = classNameOf(args.app);
+      const query = startParams(args.params);
+      await startBackend();
+      const client = await agentClient();
+      let recorded;
+      try {
+        recorded = await recordFlow(client, {
+          app: cls, name: args.name, params: args.params, query, start: args.values ? { values: args.values } : null,
+          steps: args.steps, ignore: Array.isArray(args.ignore) ? args.ignore.map(String) : [],
+        }, { signal: ctx.signal });
+      } catch (e) {
+        return toolError(`the flow did not run through, nothing was written: ${String((e && e.message) || e)}`);
+      }
+      const file = path.resolve(args.file);
+      const replaced = fs.existsSync(file);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify(recorded.flow, null, 2)}\n`);
+      return text({
+        written: file, ...(replaced ? { replaced: true } : {}), app: recorded.flow.app, steps: recorded.flow.steps.length,
+        ...(recorded.dropped.length ? { notAsserted: recorded.dropped } : {}),
+        next: 'commit the file; flow_run replays it, verify_app / verify_project replay the flows folder, abap2ui5-flow in CI. '
+          + 'Facts that differ by nature and were not caught by the three runs go into the file\'s "ignore" list.',
+      });
+    }
+    case 'flow_run': {
+      const target = args.file || args.path;
+      if (typeof target !== 'string' || !target.trim()) return toolError(`pass file (one *${FLOW_SUFFIX}) or path (a folder of them, e.g. flows)`);
+      const at = path.resolve(target);
+      let files;
+      try {
+        files = fs.statSync(at).isDirectory() ? flowFiles(at) : [at];
+      } catch {
+        return toolError(`${at} does not exist`);
+      }
+      if (!files.length) return toolError(`no *${FLOW_SUFFIX} in ${at}`);
+      const miss = missingBackend();
+      if (miss) return miss;
+      if (!backendBuilt()) return toolError('backend not built - deploy the app (deploy_app / deploy_folder) and build_backend first');
+      const res = await replayFlows(files, { signal: ctx.signal });
+      return res.ok ? text(res) : { ...text(res), isError: true };
+    }
+    case 'tool_help': {
+      // the long text lib/tools.mjs keeps out of tools/list (lib/tool-help.mjs)
+      const help = toolHelp(args.tool);
+      return help ? text(help) : toolError(`unknown tool: ${args.tool} - one of ${Object.keys(TOOL_HELP).join(', ')}`);
     }
     case 'setup_status': {
       // reads only: what resolves, what is built, what is missing and why
@@ -1884,11 +2095,13 @@ async function handle(name, args = {}, ctx = {}) {
       /* Bounded: the boot timeout is how long this call holds a browser and a
        * backend open, and a client that sends 0, a string or a day's worth of
        * milliseconds must not decide that. */
+      const viewport = parseSize(args.size);
       const res = await runApp({
         className: args.class_name,
         timeoutMs: boundedInt(args.timeout_ms, { name: 'timeout_ms', dflt: 60000, min: 5000, max: 600000 }),
         signal: ctx.signal,
         query: startParams(args.params),
+        viewport,
       });
       const report = {
         class: res.class,
@@ -1901,6 +2114,8 @@ async function handle(name, args = {}, ctx = {}) {
         screenshot: res.screenshotPath,
         ...(res.screenshotNotSaved ? { screenshotNotSaved: res.screenshotNotSaved } : {}),
         ...(res.screenshotCut ? { screenshotCut: res.screenshotCut } : {}),
+        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
+        ...savedTo(args.save_to, res.class, [{ path: res.screenshotPath, base64: res.base64 }]),
       };
       const content = [{ type: 'text', text: JSON.stringify(report, null, 2) }];
       if (res.base64) content.push({ type: 'image', data: res.base64, mimeType: 'image/png' });
@@ -1920,6 +2135,7 @@ async function handle(name, args = {}, ctx = {}) {
         return toolError('a kept browser session goes on as it is: params belong to the boot, and close: true (not keep_open: false) ends it');
       }
       if (!session && args.close) return toolError('close: true ends a kept browser session - pass its browser_session');
+      const viewport = parseSize(args.size);
       let res;
       try {
         res = await interactApp({
@@ -1932,6 +2148,7 @@ async function handle(name, args = {}, ctx = {}) {
           keepOpen: args.keep_open === true,
           session,
           close: args.close === true,
+          viewport,
         });
       } catch (e) {
         return toolError(String((e && e.message) || e));
@@ -1957,6 +2174,8 @@ async function handle(name, args = {}, ctx = {}) {
         screenshot: res.screenshotPath,
         ...(res.screenshotNotSaved ? { screenshotNotSaved: res.screenshotNotSaved } : {}),
         ...(res.screenshotCut ? { screenshotCut: res.screenshotCut } : {}),
+        ...(viewport ? { size: `${viewport.width}x${viewport.height}` } : {}),
+        ...savedTo(args.save_to, res.class, [...(res.shots || []).map((x) => ({ path: x.screenshot, base64: x.base64, step: x.step })), { path: res.screenshotPath, base64: res.base64 }]),
         ...(res.booted ? {} : { hint: 'the app did not boot, so no action was performed - run_app shows the boot on its own' }),
       };
       const content = [{ type: 'text', text: JSON.stringify(report, null, 2) }];
@@ -2250,15 +2469,45 @@ server.setRequestHandler(CompleteRequestSchema, async (req) => {
     .slice(0, 100); // the protocol's ceiling per answer
   return { completion: { values, total: values.length, hasMore: false } };
 });
+/* A failed call ends with where the tool's long text is (tool_help): the
+ * descriptions in tools/list are short, and an error is the moment the rest
+ * of it is worth reading. A content item of its own, so the error text stays
+ * what it was. Not in the system mode, whose tools have no entry. */
+function withHelpPointer(name, result) {
+  if (SYSTEM || !result || !result.isError || !Array.isArray(result.content)) return result;
+  const pointer = helpPointer(name);
+  return pointer ? { ...result, content: [...result.content, { type: 'text', text: pointer }] } : result;
+}
+
 /* Every tool call, answered: the arguments checked, the call dispatched to
  * the system mode's handlers or the sandbox's, and a throw turned into the
  * tool error it is. Never registered on its own - answerToolCall below is. */
 async function dispatchToolCall(req, extra) {
+  return withHelpPointer(req.params.name, await callTool(req, extra));
+}
+async function callTool(req, extra) {
   try {
     checkStringArgs(ACTIVE_TOOLS.find((t) => t.name === req.params.name), req.params.arguments || {});
     if (SYSTEM) return await handleSystem(req.params.name, req.params.arguments || {}, { signal: extra && extra.signal });
     await hydrateRepos(REMOTE_TOOLS[req.params.name]);
-    return await handle(req.params.name, req.params.arguments || {}, {
+    /* `file` instead of the source (lib/source-file.mjs): read here, once, so
+     * a handler - and the stages verify_app hands its arguments to - sees the
+     * source it always saw. The workspace root is asked only for a relative
+     * path the working directory does not hold. */
+    const sourceFile = {};
+    let toolArgs = req.params.arguments || {};
+    if (FILE_TOOLS[req.params.name] && typeof toolArgs.file === 'string') {
+      const bases = [process.cwd()];
+      if (!path.isAbsolute(toolArgs.file) && !resolveSourceFile(toolArgs.file, bases)) {
+        const dir = await roots.projectDir().catch(() => null);
+        if (dir) bases.push(dir);
+      }
+      toolArgs = sourceFromFile(req.params.name, toolArgs, { bases, info: sourceFile });
+    } else if (FILE_TOOLS[req.params.name]) {
+      toolArgs = sourceFromFile(req.params.name, toolArgs);
+    }
+    return await handle(req.params.name, toolArgs, {
+      sourceFile,
       progressToken: req.params._meta && req.params._meta.progressToken,
       sendNotification: extra && extra.sendNotification,
       /* The SDK aborts this when the client sends notifications/cancelled for

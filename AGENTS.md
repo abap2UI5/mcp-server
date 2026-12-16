@@ -657,6 +657,53 @@ tools are installed once into `<workspace>/static-tools` (`STATIC_TOOLS`).
 folder. Measured: a one-class project is 5.1 MB of bundle, served under
 `/repo/` it boots, roundtrips, gzips and loads the cc bundle.
 
+**`build_static` with `self_contained`** (`lib/static-ui5.mjs`) puts UI5
+under the site's `resources/`, for a host that lets a page load from nowhere
+but itself. WHICH files is what only UI5 knows, so the site is run once:
+`serveSite` serves it on 127.0.0.1 and answers a file under `resources/` it
+does not have with a redirect to the CDN (`redirectTarget`), the page boots
+in the browser `run_app` uses, and every answer that came from the CDN is
+written under `resources/` (`resourcePathOf` decides where and refuses what
+is not UI5's). Then UI5 itself loads what the boot did not need - the
+libraries the project's view namespaces name (`librariesOf`, plus `libs`) -
+and the page fetches each loaded library's texts and the locale data per
+language (`textPaths`: UI5 loads a bundle only when a control first asks for
+a text, so a popup's texts are not in the boot). A second boot with every
+other host aborted and no redirect is the proof; what it still asked for is
+`missing`. Three things the page (`static-site/entry.mjs`,
+`CONFIG.selfContained`) does differently, each found by running a build in
+an artifact viewer: the bootstrap's `src` is `resources/sap-ui-core.js`
+beside the page and the `<link rel="preconnect">` to the CDN is dropped;
+`.properties` files are stored and asked for as `.properties.txt`
+(`storedName`, `textUrl` - a host of known file types answers 415 to the
+real name); and `data-sap-ui-frameOptions` becomes `allow`, because
+`trusted` locks the page (clicks land on a block layer, nothing is logged
+for ten seconds) when another origin frames it. A language the site was not
+built with falls back to the first one it has. Measured: the flight demo
+(sap.m, sap.ui.core, sap.ui.layout, en + de) is 27 UI5 files, 9.4 MB, next
+to the 5 MB bundle. Do not publish the two dot files to an artifact host -
+it refuses them. It also refuses a file with a literal U+FFFD, which
+sap-ui-core.js carries in a string (its CSS.escape stand-in): `storedBody`
+writes a `.js` / `.json` file with the escape `\uFFFD` instead - the same
+value - and the proof boot runs on those bytes.
+
+**The second build on** (`lib/static-cache.mjs`). The crawl boots the site
+twice against the CDN - tens of seconds - and its result depends on WHICH
+UI5, never on the app's logic: so the collected `resources/` go into
+`<workspace>/static-ui5/<key>`, `ui5CacheKey` being the release (or, with
+none named, the runtime version, whose default is the CDN's newest - such a
+set is renewed after `LATEST_TTL_MS`), `libs`, `languages` and the `sap.*`
+literals of the sources (`namedNamespaces`, what `librariesOf` loads on top).
+A build with that key copies the set; a rebuild into an `out` whose marker
+records the same `ui5Key` keeps `resources/` in place (`ui5.cached`: `kept`,
+`true`, `false`). `CACHE_KEEP` sets stay, the least recently used go first.
+The marker also records a sha1 per file (`siteHashes`, dot files left out),
+and the answer's `changes` (`siteChanges` against the marker before) is the
+set a published copy needs again - the plugin's preview loop republishes
+exactly that. Measured on the flight demo: 28 s for the first
+self-contained build, 4 s for a rebuild after an edit, `changes.changed:
+["app.js"]`.
+
 **`interact_app`'s steps beyond click/fill/press/wait** (`lib/interact.mjs`
 parses, `performAction` in `lib/browser.mjs` performs): `drag` is the mouse
 (down, move in `steps`, up) from a point of an element to another element or
@@ -983,6 +1030,63 @@ three modules is re-vendored there, and a bump of the renderer here goes
 through this repository's tests. The vendored files are under the ASCII gate
 too, and they ship (`lib/` is in the package).
 
+### Recorded flows — `lib/flow.mjs`, `flow_record`, `flow_run`, the `abap2ui5-flow` bin
+
+A flow is a walk through an app kept as a file (`*.flow.json`,
+`flowVersion` 1): the start (`app`, `params`, `values`) and steps as
+`app_act` takes them, each with the `expect`ed ESSENCE of the screen after it
+(`essence`: title, layer, field values by model path, the enabled events,
+per table `rowCount` and `rows` - left out when the snapshot truncated
+them - messages as type and text, texts). Chosen over a generated ABAP test
+class because the snapshot is what the agent verified, and a screen test in
+ABAP needs a client double (`z2ui5_cl_ui5_test` is deprecated, its successor
+is an addon). The comparison (`compareEssence`) asserts only what the file
+holds: a recorded fact gone or different fails, something new does not -
+except messages and table rows, compared whole (an extra error or row is a
+behaviour). Noise, in three layers: ids, the session and the order of
+actions are no part of the essence and rows are a canonically sorted
+multiset; a step's `row` is recorded as `rowIs` (the row's content) and
+found again by content; `recordFlow` runs the steps three times
+(`gapMs` apart) and `stableEssence` drops what any run did not repeat -
+answered as `notAsserted`; the rest goes into `ignore` (essence paths, a
+prefix covers its children). `runFlow` stops a flow at a step whose act
+fails and goes on past a step whose screen differs. Where flows are found:
+`flowsDirOf` - the first `flows` folder at or above the class file or the
+folder, not past a `.git`. `verify_app` (only with `file`: it has no path
+otherwise) and `verify_project` replay the flows of their apps as the stage
+`flows` between unit and boot (`flowStage` in `server.mjs`). The bin
+(`scripts/ci-flow.mjs`) is deploy_folder + build_backend + startBackend +
+the same `runFlow`; unlike `abap2ui5-unit` it deploys into the shared sandbox
+- a backend serving a build of its own is plumbing the unit runner did not
+need, and on a CI runner the sandbox is fresh anyway.
+
+### The pull-request preview — `lib/pr-preview.mjs`, `scripts/pr-preview.mjs`, `.github/workflows/pr-preview-*.yml`
+
+Two reusable workflows an app repository calls (README, "A preview in
+every pull request"). The SPLIT is the security design and the reason for
+every other choice: `pr-preview-build.yml` runs the pull request's code (its
+classes deployed, transpiled and booted) and therefore runs on
+`pull_request` - read-only token, no secrets, a fork's pull request too -
+with `persist-credentials: false`; it uploads `manifest.json` and the PNGs.
+`pr-preview-comment.yml` runs on `workflow_run`, holds `contents: write` and
+`pull-requests: write`, and never checks out or runs the pull request: the
+artifact is data, `checkManifest` takes it field by field (class names,
+40-hex commits, `file` without `..`, the playground link by pattern, each
+picture a PNG of at most `MAX_PNG_BYTES` read without following a symbolic
+link) and `comment` passes on only what it checked. The pull request number
+of the manifest is believed only when the API's head of that pull request
+is the `workflow_run.head_sha`. Pictures are pushed under the run id to a
+branch (`abap2ui5-previews`) and shown by `github.com/<repo>/raw/...` URLs;
+one comment per pull request, found by `MARKER` and the bot's login,
+updated. Playground links carry source: `linkPolicy` leaves them out on a
+private repository unless `links: always`, and a comment over
+`COMMENT_MAX` drops them. `shoot` empties the dev sandbox before each side
+(base, then head) so an object only the base has is not built into the
+head - hence `--wipe-sandbox` or `CI=true`. Not yet run on GitHub: the
+whole of it ran locally (two sides of the flight demo, the comment); the
+image URLs on a private repository and `workflow_run` wiring are the
+untested parts.
+
 ### The CI runner — `scripts/ci-unit.mjs`, `action.yml`, the `abap2ui5-unit` bin
 
 The same code as the tools, for a repository's CI and for a terminal: the
@@ -1050,8 +1154,9 @@ Measured against app-template's starter app (three tests), one machine:
 contract too**: `mcp-server` (the package's unscoped name — what `npx --yes
 @abap2ui5/mcp-server` runs; without it npx cannot pick between the others
 and refuses), `abap2ui5-mcp` (the explicit form, `npx -p
-@abap2ui5/mcp-server abap2ui5-mcp`, which every version answers) and
-`abap2ui5-unit`. `test/unit.test.mjs` pins the first, and
+@abap2ui5/mcp-server abap2ui5-mcp`, which every version answers),
+`abap2ui5-unit`, `abap2ui5-flow` (the recorded flows, below) and
+`abap2ui5-preview` (the pull-request preview, below). `test/unit.test.mjs` pins the first, and
 `scripts/pack-smoke.mjs` — a release workflow step — runs all three through
 npx against the packed tarball. app-template's `check.yml` runs the action and its
 `npm run test:unit` the bin — that job and that script are consumers of this
@@ -1668,6 +1773,54 @@ legitimately slower.
   or a timeout is null and the cwd decides. `test/roots.test.mjs` pins the
   tracker over an in-memory client with and without roots, and the wiring
   over stdio.
+- **playground_link** - `lib/playground-link.mjs`. The fragment format is
+  abap2UI5/browser-playground's (`src/share/share.mjs` there): `2`, then
+  base64url of the raw deflate of `[{ name, source }]`. Its file rules
+  (`src/editor/files.mjs`) are MIRRORED here - lower-case abapGit names,
+  the first file's class starts, an include needs its class - because a
+  fragment the playground cannot read opens its sample instead of failing,
+  so the refusal has to happen on this side. If the playground moves to a
+  version 3 fragment, `LINK_VERSION` and the test that inflates the
+  fragment by hand move with it; version 2 links keep opening there. The
+  tool sends nothing: annotated read-only, not open-world.
+- **`size` and `save_to` on run_app / interact_app** - `parseSize` and
+  `saveShots` in `lib/screenshot.mjs`, `savedTo` in `server.mjs`. The
+  viewport is the browser CONTEXT's (`appContextOptions(viewport)`), so a
+  boot takes it and a kept session is resized with `setViewportSize`.
+  `save_to` writes from the base64 the answer carries anyway - it works
+  when the screenshot dir is not usable - under the name the picture has
+  there, reduced to plain file-name characters, always `.png`.
+- **The snapshot's `parts` bindings** - `partsOf` in `lib/viewxml.mjs`. A
+  `parts: [...]` list whose entries are paths parses to a composite of
+  those paths with a blank between them (`list: true`, `type` when named);
+  a formatter over the list or on a part, or an entry that is no path,
+  stays `{ computed }`. `resolve` in `lib/snapshot.mjs` trims such a list
+  (a part without a value leaves no blank); TEXT_PROPS drops a part the one
+  before it already ends with (number + unit bound to the same currency);
+  `mainProp` asks TEXT_PROPS first, so an ObjectIdentifier cell is its
+  title. `lib/viewxml.mjs` and `lib/snapshot.mjs` are vendored by the VS
+  Code extension: the change reaches it with its next re-vendoring.
+- **setup_status and the working directory** - `checkoutAt` in
+  `lib/repos.mjs`, `workingDirectoryNote` in `lib/setup-status.mjs`. A note,
+  not a resolver: the working directory is NOT added to the candidates,
+  because a framework checkout as the backend needs `npm ci` there and
+  changes what every app tool runs - the user sets the env var to choose
+  that, the status only says so.
+- **`file` instead of `abap_source`** - `lib/source-file.mjs`. The
+  tools that judge one class (`FILE_TOOLS`) took its whole source as an argument, which an
+  agent that had just written the file typed again on every call.
+  `dispatchToolCall` reads `file` ONCE, before the handler (`sourceFromFile`:
+  `abap_source` or `xml` filled, `file` replaced by the resolved path,
+  `testclasses` from the include beside a class file), so the handlers and
+  the stages verify_app composes are unchanged; `ctx.sourceFile` carries the
+  path for `readFrom` in the answers and for fix_view's `write`. What a path
+  may name is narrow because a model chooses it: a regular file whose name -
+  the link's AND its target's - ends in `.abap` (`.xml` for the view tools),
+  at most `FILE_MAX` bytes. A relative path is looked for under the working
+  directory, then the workspace root (asked only then). The config above the
+  file judges it (`configFrom: file`, after `project_dir`); a file with no
+  config above it decides nothing and the old order goes on. A tool that
+  takes `abap_source` and no `file` fails `test/source-file.test.mjs`.
 - **report_issue drafts, it never posts** - `lib/report-issue.mjs`. The
   link opens the repository's issue form with the fields filled in by their
   ids (description, reproduction, version, environment, context - the ids of
@@ -1707,6 +1860,20 @@ legitimately slower.
   `--agent-setup`), a different side effect, and a result shape of its own
   (`written` / `merged` / `skipped` / `warnings` / `next`) that would
   otherwise have made one tool's answer two contracts under the 1.0 promise.
+- **Short in `tools/list`, whole in `tool_help`.** Every client sends the
+  tool list with every turn: on 1.5.0 it was about 72,000 characters of JSON
+  (some 18,000 tokens) in every request of every session, most of it edge
+  cases an agent needs once. The descriptions in `lib/tools.mjs` now carry
+  what picks the tool and calls it (the which-is-which sentences above stay
+  there); the long text - defaults, edge cases, the answer fields and why -
+  lives per tool (`details`) and per argument (`arguments`, an array item's
+  field as `<arg>[].<field>`) in `lib/tool-help.mjs`, answered by `tool_help`,
+  and every failed call ends with a second text item pointing there
+  (`withHelpPointer` in `server.mjs`, inside the dispatch so `answerToolCall`
+  stays the guard alone). A new detail goes into `lib/tool-help.mjs` first;
+  `test/tool-budget.test.mjs` pins the budgets (the whole list, per tool, per
+  description, per argument) and that every tool and argument has its long
+  text.
 - **`lib/repo-dirs.json` is THE rename history of the ecosystem**, and this
   repo owns it because this is the component that resolves the repos root.
   Per repo it carries the directory names a checkout can carry (newest first —

@@ -224,7 +224,7 @@ over the npx-installed tarball, which resolved the hoisted linter):
   is not in `files`: the registry reads it from the checkout at publish time,
   not from the tarball.
 - **The tarball is `server.mjs`, `lib/`, `scripts/ci-unit.mjs` (the
-  `abap2ui5-unit` bin), `action.yml`, `README.md`, `LICENSE` and
+  `abap2ui5-unit` bin), `scripts/ci-flow.mjs` (the `abap2ui5-flow` bin), `scripts/pr-preview.mjs` (the `abap2ui5-preview` bin), `action.yml`, `README.md`, `LICENSE` and
   `package.json`** — no tests, no workflows, no lockfile, none of the other
   scripts (`npm pack --dry-run` lists it; `package.json` `files` is the list). `AGENTS.md` used to
   ship too, on the reasoning that an agent could read the contract of the thing

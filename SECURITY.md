@@ -197,7 +197,15 @@ Worth knowing before assessing a report:
   and writes a site only into a new or empty folder or one an earlier
   build wrote (its `.abap2ui5-static.json`), never the project folder. The
   site it writes runs the transpiled backend in the visitor's browser: what
-  the app's tables start with is in the bundle for anyone who opens it. The backend it boots listens on 127.0.0.1 only. What runs is still
+  the app's tables start with is in the bundle for anyone who opens it. With
+  `self_contained` the build also runs the site once in a headless Chromium
+  and keeps what it loads from the UI5 CDN (`sdk.openui5.org`, the one host
+  the crawl's server redirects to; only paths under the release's
+  `resources/` made of plain file-name characters are written, and only
+  under the site's `resources/`), and the page it writes sets UI5's
+  `frameOptions` to `allow`: such a site is built to run inside a frame of
+  another origin, and it has no session, cookie or server behind it that a
+  framing page could act on. The backend it boots listens on 127.0.0.1 only. What runs is still
   code from npm and GitHub: the package's transpiled framework in the
   backend process, the transpiler and abaplint during a build and a lint.
   Trusting them is trusting the abap2UI5 and abaplint publishers, as the
