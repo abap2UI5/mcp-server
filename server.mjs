@@ -60,6 +60,7 @@ import { agentTargetProblem, planAgentSetup, writePlan, pinProblems, pinWarning,
 import { fixSource } from './lib/fixview.mjs';
 import { lintOptionsFor } from './lib/lintopts.mjs';
 import { createRootsTracker } from './lib/roots.mjs';
+import { FILE_TOOLS, sourceFromFile, resolveSourceFile, writeSourceFile } from './lib/source-file.mjs';
 import { withRenderFallback, renderSkippedNote, warmThenCold, validateHint, bySeverity } from './lib/validate.mjs';
 import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer, IMAGE_BUDGET } from './lib/budget.mjs';
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
@@ -128,6 +129,13 @@ import { writeConfig, describeWrite, writeDisabledMessage, writeClass, activateC
 
 function text(s) {
   return { content: [{ type: 'text', text: typeof s === 'string' ? s : JSON.stringify(s, null, 2) }] };
+}
+
+/** `readFrom` (and `testclassesFrom`) of an answer whose source came from `file` (lib/source-file.mjs). */
+function readFrom(ctx) {
+  const f = ctx && ctx.sourceFile;
+  if (!f || !f.path) return {};
+  return { readFrom: f.path, ...(f.testclassesFrom ? { testclassesFrom: f.testclassesFrom } : {}) };
 }
 
 function toolError(message) {
@@ -1153,6 +1161,9 @@ async function handle(name, args = {}, ctx = {}) {
     case 'deploy_app': {
       const miss = missingSandbox();
       if (miss) return miss;
+      if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class: CLASS ... DEFINITION + IMPLEMENTATION)');
+      }
       // the name is in the source: taken from there when it was left out
       if ((args.class_name === undefined || args.class_name === null || args.class_name === '') && typeof args.abap_source === 'string') {
         const inferred = classNameFromSource(args.abap_source);
@@ -1168,7 +1179,7 @@ async function handle(name, args = {}, ctx = {}) {
         description: args.description,
         testclasses: args.testclasses,
       });
-      const reply = { deployed: res.class, file: res.abapPath, ...(res.testclassesPath ? { testclasses: res.testclassesPath } : {}) };
+      const reply = { deployed: res.class, file: res.abapPath, ...(res.testclassesPath ? { testclasses: res.testclassesPath } : {}), ...readFrom(ctx) };
       if (args.lint !== false) {
         /* Progress around the lint when the client asked for it: abaplint can
          * take a minute over the whole corpus and prints nothing until its
@@ -1205,7 +1216,7 @@ async function handle(name, args = {}, ctx = {}) {
       const miss = missingSandbox();
       if (miss) return miss;
       if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
-        return toolError('abap_source is required: the full source of the class (CLASS ... DEFINITION + IMPLEMENTATION)');
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class: CLASS ... DEFINITION + IMPLEMENTATION)');
       }
       const cls = args.class_name || classNameFromSource(args.abap_source);
       if (!cls) {
@@ -1225,7 +1236,7 @@ async function handle(name, args = {}, ctx = {}) {
         restoreClass(cls, before);
       }
       if (lint.aborted) return toolError('lint_abap cancelled during the lint - the sandbox is as it was');
-      const reply = { class: cls, ok: lint.ok, issues: lint.issues };
+      const reply = { class: cls, ...readFrom(ctx), ok: lint.ok, issues: lint.issues };
       if (!lint.ok) {
         const removed = await explainRemoved(reply);
         reply.hint = 'fix the findings and lint again' + (removed ? ` - ${removed}` : '');
@@ -1342,7 +1353,7 @@ async function handle(name, args = {}, ctx = {}) {
     case 'validate_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
       /* All through the linter's public surface (its package exports map):
        * checkFiles carries the render pool, the helper-method skip and the
        * render-error waivers; findings/config carry severity and project
@@ -1445,13 +1456,18 @@ async function handle(name, args = {}, ctx = {}) {
         ...(renderSkipped ? { renderSkipped } : {}),
         config: configFile || undefined,
         ...(configFrom ? { configFrom } : {}),
+        ...readFrom(ctx),
         hint: validateHint(counts, findings),
       });
     }
     case 'fix_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
+      const wantsWrite = args.write === true;
+      if (wantsWrite && !(ctx.sourceFile && ctx.sourceFile.path)) {
+        return toolError('write: true puts the corrected source back into the file it was read from - pass file with it');
+      }
       const lib = await importViewCheck('.');
       /* ./fix is newer than the linter's other exports; a checkout without it
        * gets an actionable sentence and validate_view stays untouched. */
@@ -1474,9 +1490,14 @@ async function handle(name, args = {}, ctx = {}) {
         xml: args.xml,
         opt,
       });
+      /* `write` puts the corrected source back where `file` read it; the
+       * answer then names the file instead of carrying the source */
+      const written = wantsWrite && res.applied && typeof res.source === 'string'
+        ? writeSourceFile(ctx.sourceFile.path, res.source, { bom: ctx.sourceFile.bom })
+        : null;
       /* the corrected source is the answer's point and goes whole; the
        * findings around it get what room is left (lib/budget.mjs) */
-      const room = Math.max(10_000, ANSWER_BUDGET - 10_000 - sizeOf(res.source || ''));
+      const room = Math.max(10_000, ANSWER_BUDGET - 10_000 - (written ? 0 : sizeOf(res.source || '')));
       const fixedFit = fitFindings(res.fixed, { budget: Math.floor(room / 3) });
       const { severityOf: sevOf, severityRank: sevRank } = await importViewCheck('./findings');
       const rank = (f) => sevRank(sevOf(f));
@@ -1490,16 +1511,19 @@ async function handle(name, args = {}, ctx = {}) {
         ...(remainingFit.cut ? { remainingCut: `${remainingFit.cut} more remaining finding(s) did not fit one answer - validate_view the corrected source for them` } : {}),
         config: configFile || undefined,
         ...(configFrom ? { configFrom } : {}),
-        source: res.source,
-        note: res.applied
-          ? 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make'
-          : 'no finding carried a mechanical fix — the findings under `remaining` need decisions, not renames',
+        ...readFrom(ctx),
+        ...(written ? { written } : { source: res.source }),
+        note: !res.applied
+          ? 'no finding carried a mechanical fix — the findings under `remaining` need decisions, not renames'
+          : written
+            ? `the corrected source was written to ${written}; the remaining findings need decisions a mechanical fix cannot make`
+            : 'nothing was written — the corrected source above is yours to place; the remaining findings need decisions a mechanical fix cannot make',
       });
     }
     case 'screenshot_view': {
       const miss = missingSibling('linter');
       if (miss) return miss;
-      if (!args.abap_source && !args.xml) return toolError('pass abap_source or xml');
+      if (!args.abap_source && !args.xml) return toolError('pass file, abap_source or xml');
       /* The linter's own `--screenshot` runtime, through the package exports
        * map like every other call into it: same reconstruction the gate
        * clears, same render harness, same theme compilation. Nothing about
@@ -1661,6 +1685,9 @@ async function handle(name, args = {}, ctx = {}) {
       });
     }
     case 'verify_app': {
+      if (typeof args.abap_source !== 'string' || !args.abap_source.trim()) {
+        return toolError('pass file (the path of the class file) or abap_source (the full source of the class)');
+      }
       if ((args.class_name === undefined || args.class_name === null || args.class_name === '') && typeof args.abap_source === 'string') {
         args = { ...args, class_name: classNameFromSource(args.abap_source) || '' };
       }
@@ -1688,14 +1715,14 @@ async function handle(name, args = {}, ctx = {}) {
       /* each stage is fitted alone; together they are fitted again
        * (lib/budget.mjs fitVerifyStages) */
       const done = (stoppedAt, extra) => ({
-        ...text({ ok: !stoppedAt, ...(stoppedAt ? { stoppedAt } : {}), stages: fitVerifyStages(stages), ...(extra || {}) }),
+        ...text({ ok: !stoppedAt, ...(stoppedAt ? { stoppedAt } : {}), ...readFrom(ctx), stages: fitVerifyStages(stages), ...(extra || {}) }),
         ...(stoppedAt ? { isError: true } : {}),
       });
       // 1. validate - skipped, not failed, without a linter checkout
       if (missingSiblingMessage('linter')) {
         stages.validate = { skipped: missingSiblingMessage('linter') };
       } else {
-        const v = await handle('validate_view', { abap_source: args.abap_source, render: args.render, project_dir: args.project_dir, explain: true }, ctx);
+        const v = await handle('validate_view', { abap_source: args.abap_source, file: args.file, render: args.render, project_dir: args.project_dir, explain: true }, ctx);
         const vok = result('validate', v);
         if (!vok || stages.validate.ok === false) return done('validate');
       }
@@ -2285,7 +2312,24 @@ async function dispatchToolCall(req, extra) {
     checkStringArgs(ACTIVE_TOOLS.find((t) => t.name === req.params.name), req.params.arguments || {});
     if (SYSTEM) return await handleSystem(req.params.name, req.params.arguments || {}, { signal: extra && extra.signal });
     await hydrateRepos(REMOTE_TOOLS[req.params.name]);
-    return await handle(req.params.name, req.params.arguments || {}, {
+    /* `file` instead of the source (lib/source-file.mjs): read here, once, so
+     * a handler - and the stages verify_app hands its arguments to - sees the
+     * source it always saw. The workspace root is asked only for a relative
+     * path the working directory does not hold. */
+    const sourceFile = {};
+    let toolArgs = req.params.arguments || {};
+    if (FILE_TOOLS[req.params.name] && typeof toolArgs.file === 'string') {
+      const bases = [process.cwd()];
+      if (!path.isAbsolute(toolArgs.file) && !resolveSourceFile(toolArgs.file, bases)) {
+        const dir = await roots.projectDir().catch(() => null);
+        if (dir) bases.push(dir);
+      }
+      toolArgs = sourceFromFile(req.params.name, toolArgs, { bases, info: sourceFile });
+    } else if (FILE_TOOLS[req.params.name]) {
+      toolArgs = sourceFromFile(req.params.name, toolArgs);
+    }
+    return await handle(req.params.name, toolArgs, {
+      sourceFile,
       progressToken: req.params._meta && req.params._meta.progressToken,
       sendNotification: extra && extra.sendNotification,
       /* The SDK aborts this when the client sends notifications/cancelled for

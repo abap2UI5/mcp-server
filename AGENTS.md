@@ -1695,6 +1695,21 @@ legitimately slower.
   or a timeout is null and the cwd decides. `test/roots.test.mjs` pins the
   tracker over an in-memory client with and without roots, and the wiring
   over stdio.
+- **`file` instead of `abap_source`** - `lib/source-file.mjs`. The
+  tools that judge one class (`FILE_TOOLS`) took its whole source as an argument, which an
+  agent that had just written the file typed again on every call.
+  `dispatchToolCall` reads `file` ONCE, before the handler (`sourceFromFile`:
+  `abap_source` or `xml` filled, `file` replaced by the resolved path,
+  `testclasses` from the include beside a class file), so the handlers and
+  the stages verify_app composes are unchanged; `ctx.sourceFile` carries the
+  path for `readFrom` in the answers and for fix_view's `write`. What a path
+  may name is narrow because a model chooses it: a regular file whose name -
+  the link's AND its target's - ends in `.abap` (`.xml` for the view tools),
+  at most `FILE_MAX` bytes. A relative path is looked for under the working
+  directory, then the workspace root (asked only then). The config above the
+  file judges it (`configFrom: file`, after `project_dir`); a file with no
+  config above it decides nothing and the old order goes on. A tool that
+  takes `abap_source` and no `file` fails `test/source-file.test.mjs`.
 - **report_issue drafts, it never posts** - `lib/report-issue.mjs`. The
   link opens the repository's issue form with the fields filled in by their
   ids (description, reproduction, version, environment, context - the ids of

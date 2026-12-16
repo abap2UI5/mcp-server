@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **`file` instead of `abap_source`.** `validate_view`, `fix_view`,
+  `screenshot_view`, `lint_abap`, `deploy_app` and `verify_app` take the
+  path of the class file in place of its source: the class is read from
+  disk - with the `.clas.testclasses.abap` beside it, where the tool takes
+  test classes - so an agent that wrote the file does not send it again
+  with every check, and what is checked is what is in the file. A path
+  names a `.abap` file (or a `.xml` view for the three view tools), absolute
+  or relative to the working directory or the workspace root; a link to
+  another kind of file, a folder, an empty file and one over 2 MB are
+  refused, and so is `file` together with `abap_source`. The answer says
+  `readFrom`. The `abap2ui5lint.jsonc` above the file judges it
+  (`configFrom: file`, after a `project_dir`). `fix_view` with `file` and
+  `write: true` writes the corrected source back and answers `written`
+  instead of `source`. `abap_source` is no longer `required` in the three
+  schemas that said so; a call with neither is refused by name.
+
 - **`build_static` can carry UI5: `self_contained`.** A static site loaded
   UI5 from the CDN, so it stayed blank wherever a page may load from nowhere
   but itself - under a content security policy that names no CDN (a Claude

@@ -269,8 +269,19 @@ runs the test classes `deploy_app` wrote beside the app (a local
 `z2ui5_if_client` double, see the app guide's chapter 9) in the open-abap
 runtime and answers with assertions.
 
+The tools that judge one class - `validate_view`, `fix_view`,
+`screenshot_view`, `lint_abap`, `deploy_app`, `verify_app` - take its source
+as `abap_source`, or the path of its file as `file`: the class is then read
+from disk (with the `<name>.clas.testclasses.abap` beside it, for the tools
+that take test classes), so a class that is already a file is not sent
+again with every call. A path names a `.abap` file - or a `.xml` view, for
+the three view tools - absolute, or relative to the working directory or the
+workspace root. `fix_view` with `file` and `write: true` puts the corrected
+source back into that file.
+
 `validate_view` and `fix_view` judge a source by a project's
 `abap2ui5lint.jsonc`, found in this order: the `project_dir` the call names;
+the one above the `file` the source was read from, when there is one;
 the client's workspace root, when the client supports MCP roots (the first
 `file://` root that holds an `abap2ui5lint.jsonc`, else the first root - its
 config or none, never another repository's); the directory the server was
