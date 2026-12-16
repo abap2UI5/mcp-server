@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`build_static`: a rebuild is cheap and says what changed.** A
+  self-contained site's UI5 was crawled from the CDN on every build (the
+  site booted twice in Chromium) although it depends only on the release,
+  the libraries, the languages and the namespaces the views name. That set
+  is now cached in the workspace by exactly those, and a rebuild into the
+  same folder keeps it in place (`ui5.cached`). The answer's new `changes`
+  lists the files changed, added and removed since the build before - what
+  a published copy needs again. The flight demo: 28 s for the first build,
+  4 s after an edit, `changes.changed: ["app.js"]`.
+
 - **The tool list is less than half its size; the long text is `tool_help`.**
   Every client sends `tools/list` with every turn, and it had grown to about
   72,000 characters of JSON - some 18,000 tokens in every request of every

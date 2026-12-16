@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { ui5Base, resourcePathOf, storedName, redirectTarget, librariesOf, siteFile, serveSite, textPaths } from '../lib/static-ui5.mjs';
+import { ui5Base, resourcePathOf, storedName, storedBody, redirectTarget, librariesOf, siteFile, serveSite, textPaths } from '../lib/static-ui5.mjs';
 import { bundleOptions, buildStatic } from '../lib/static-build.mjs';
 
 const BASE = ui5Base('1.136.11');
@@ -140,4 +140,15 @@ test('a site folder that may not be written is refused before anything is collec
   assert.equal(r.ok, false);
   assert.equal(r.stage, 'out');
   assert.equal(collected, 0);
+});
+
+test('a UI5 script with a literal U+FFFD is stored with the escape - an upload check refuses the character', () => {
+  const ch = String.fromCodePoint(0xfffd);
+  const js = Buffer.from(`if(e==="\\0"){return"${ch}"}`, 'utf8');
+  assert.equal(storedBody('sap-ui-core.js', js).toString('utf8'), 'if(e==="\\0"){return"\\uFFFD"}');
+  assert.equal(storedBody('sap-ui-version.json', Buffer.from(`{"a":"${ch}"}`)).toString('utf8'), '{"a":"\\uFFFD"}');
+  const font = Buffer.from([0x00, 0xef, 0xbf, 0xbd, 0x01]);
+  assert.equal(storedBody('fonts/72-Regular.woff2', font), font, 'a binary file is never touched');
+  const plain = Buffer.from('return "x"');
+  assert.equal(storedBody('a.js', plain), plain, 'a script without it is the same buffer');
 });

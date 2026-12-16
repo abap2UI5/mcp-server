@@ -684,6 +684,23 @@ built with falls back to the first one it has. Measured: the flight demo
 to the 5 MB bundle. Do not publish the two dot files to an artifact host -
 it refuses them.
 
+**The second build on** (`lib/static-cache.mjs`). The crawl boots the site
+twice against the CDN - tens of seconds - and its result depends on WHICH
+UI5, never on the app's logic: so the collected `resources/` go into
+`<workspace>/static-ui5/<key>`, `ui5CacheKey` being the release (or, with
+none named, the runtime version, whose default is the CDN's newest - such a
+set is renewed after `LATEST_TTL_MS`), `libs`, `languages` and the `sap.*`
+literals of the sources (`namedNamespaces`, what `librariesOf` loads on top).
+A build with that key copies the set; a rebuild into an `out` whose marker
+records the same `ui5Key` keeps `resources/` in place (`ui5.cached`: `kept`,
+`true`, `false`). `CACHE_KEEP` sets stay, the least recently used go first.
+The marker also records a sha1 per file (`siteHashes`, dot files left out),
+and the answer's `changes` (`siteChanges` against the marker before) is the
+set a published copy needs again - the plugin's preview loop republishes
+exactly that. Measured on the flight demo: 28 s for the first
+self-contained build, 4 s for a rebuild after an edit, `changes.changed:
+["app.js"]`.
+
 **`interact_app`'s steps beyond click/fill/press/wait** (`lib/interact.mjs`
 parses, `performAction` in `lib/browser.mjs` performs): `drag` is the mouse
 (down, move in `steps`, up) from a point of an element to another element or

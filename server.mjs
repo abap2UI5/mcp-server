@@ -1869,6 +1869,9 @@ async function handle(name, args = {}, ctx = {}) {
           + (res.selfContained
             ? ' The site loads nothing from another host: it can be published where a content security policy names no CDN - as a Claude artifact, '
               + 'publish the folder\'s files (index.html, app.js, the wasm, css/ and resources/; not the dot files).'
+            : '')
+          + (res.changes
+            ? ' A copy published before needs only the files under `changes` again (and the removed ones taken away).'
             : ''),
       });
     }
