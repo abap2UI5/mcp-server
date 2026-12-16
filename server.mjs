@@ -1745,12 +1745,35 @@ async function handle(name, args = {}, ctx = {}) {
       if (args.ui5 !== undefined && args.ui5 !== null && !/^\d+\.\d+\.\d+$/.test(String(args.ui5))) {
         return toolError(`ui5 must be a release like 1.136.11, not '${String(args.ui5).slice(0, 40)}'`);
       }
+      const selfContained = args.self_contained === true;
+      const named = (value, what, shape) => {
+        if (value === undefined || value === null) return [];
+        if (!Array.isArray(value) || value.length > 30 || value.some((v) => typeof v !== 'string' || !shape.test(v))) {
+          throw new Error(`${what} - not ${JSON.stringify(value).slice(0, 80)}`);
+        }
+        return [...new Set(value)];
+      };
+      let libs;
+      let languages;
+      try {
+        libs = named(args.libs, 'libs is a list of UI5 library names, e.g. ["sap.ui.table"]', /^sap(\.[a-z][A-Za-z0-9_]*){1,5}$/);
+        languages = named(args.languages, 'languages is a list of language codes, e.g. ["en", "de"]', /^[a-z]{2}$/);
+      } catch (e) {
+        return toolError(e.message);
+      }
+      if (!selfContained && (libs.length || languages.length)) {
+        return toolError('libs and languages name what a self-contained site carries - pass self_contained: true with them');
+      }
       const out = args.out ? path.resolve(args.out) : path.join(path.dirname(scan.root), 'site');
       const report = progressReporter(ctx);
       staticBuilding = true;
       let res;
       try {
-        res = await buildStatic({ dir: scan.root, startClass: start, out, ui5: args.ui5 || null, minify: args.minify !== false, onLine: report || (() => {}), signal: ctx.signal });
+        res = await buildStatic({
+          dir: scan.root, startClass: start, out, ui5: args.ui5 || null, minify: args.minify !== false,
+          selfContained, libs, languages: languages.length ? languages : ['en'],
+          onLine: report || (() => {}), signal: ctx.signal,
+        });
       } finally {
         staticBuilding = false;
       }
@@ -1759,7 +1782,11 @@ async function handle(name, args = {}, ctx = {}) {
         ...res,
         next: `serve ${res.out} with any static server and open it (not as file://: the page fetches its wasm) - e.g. npx --yes http-server ${res.out}; `
           + 'for GitHub Pages commit the folder (its .nojekyll included) to the branch or folder Pages serves. '
-          + `The page starts ${res.startClass}; ?app_start=<class> starts another class of the build.`,
+          + `The page starts ${res.startClass}; ?app_start=<class> starts another class of the build.`
+          + (res.selfContained
+            ? ' The site loads nothing from another host: it can be published where a content security policy names no CDN - as a Claude artifact, '
+              + 'publish the folder\'s files (index.html, app.js, the wasm, css/ and resources/; not the dot files).'
+            : ''),
       });
     }
     case 'verify_project': {

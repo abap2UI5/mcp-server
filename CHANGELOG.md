@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **`build_static` can carry UI5: `self_contained`.** A static site loaded
+  UI5 from the CDN, so it stayed blank wherever a page may load from nowhere
+  but itself - under a content security policy that names no CDN (a Claude
+  artifact), on an intranet without a route out. With `self_contained: true`
+  the build runs the site once in a headless browser, keeps every UI5 file
+  it loads under the site's `resources/`, adds the libraries the project's
+  view namespaces name (and `libs`), the texts and locale data of
+  `languages` (default `en`), and boots the site a second time with every
+  other host refused: the answer carries `ui5` (`version`, `files`, `bytes`,
+  `libraries`, `languages`, and `missing` / `notLoaded` when something was
+  asked for and not there). The page of such a site asks for UI5's
+  `.properties` texts as `.properties.txt` (an artifact host answers 415 to
+  the real name), drops the preconnect to the CDN and sets UI5's
+  `frameOptions` to `allow` - under `trusted`, which the framework's page
+  asks for, UI5 locks a page that another origin frames, and every click
+  lands on a block layer. Run end to end with a table-and-popup app: 27 UI5
+  files (9.4 MB) beside the 5 MB bundle, opened in an artifact viewer with
+  the search, the row click and the popup working and no request leaving
+  the site. A build without the flag is unchanged.
+
 - **`abap2ui5-unit` exits 2 when its narrowing runs nothing.** A `--class`
   naming a class without a `*.clas.testclasses.abap` logged "nothing to run"
   and exited 0, and a `--method` that no test method of the class answers to

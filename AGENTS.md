@@ -657,6 +657,33 @@ tools are installed once into `<workspace>/static-tools` (`STATIC_TOOLS`).
 folder. Measured: a one-class project is 5.1 MB of bundle, served under
 `/repo/` it boots, roundtrips, gzips and loads the cc bundle.
 
+**`build_static` with `self_contained`** (`lib/static-ui5.mjs`) puts UI5
+under the site's `resources/`, for a host that lets a page load from nowhere
+but itself. WHICH files is what only UI5 knows, so the site is run once:
+`serveSite` serves it on 127.0.0.1 and answers a file under `resources/` it
+does not have with a redirect to the CDN (`redirectTarget`), the page boots
+in the browser `run_app` uses, and every answer that came from the CDN is
+written under `resources/` (`resourcePathOf` decides where and refuses what
+is not UI5's). Then UI5 itself loads what the boot did not need - the
+libraries the project's view namespaces name (`librariesOf`, plus `libs`) -
+and the page fetches each loaded library's texts and the locale data per
+language (`textPaths`: UI5 loads a bundle only when a control first asks for
+a text, so a popup's texts are not in the boot). A second boot with every
+other host aborted and no redirect is the proof; what it still asked for is
+`missing`. Three things the page (`static-site/entry.mjs`,
+`CONFIG.selfContained`) does differently, each found by running a build in
+an artifact viewer: the bootstrap's `src` is `resources/sap-ui-core.js`
+beside the page and the `<link rel="preconnect">` to the CDN is dropped;
+`.properties` files are stored and asked for as `.properties.txt`
+(`storedName`, `textUrl` - a host of known file types answers 415 to the
+real name); and `data-sap-ui-frameOptions` becomes `allow`, because
+`trusted` locks the page (clicks land on a block layer, nothing is logged
+for ten seconds) when another origin frames it. A language the site was not
+built with falls back to the first one it has. Measured: the flight demo
+(sap.m, sap.ui.core, sap.ui.layout, en + de) is 27 UI5 files, 9.4 MB, next
+to the 5 MB bundle. Do not publish the two dot files to an artifact host -
+it refuses them.
+
 **`interact_app`'s steps beyond click/fill/press/wait** (`lib/interact.mjs`
 parses, `performAction` in `lib/browser.mjs` performs): `drag` is the mouse
 (down, move in `steps`, up) from a point of an element to another element or
