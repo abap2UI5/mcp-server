@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- **`run_app { ui5 }`: the app on the oldest and the newest UI5.** `"oldest"`
+  (the newest patch of 1.71 - the CDN keeps only the newest patches of a
+  minor; read from its versionoverview.json), `"newest"`, a release, or
+  `"both"`: two runs, two pictures, and on the old one what failed to load.
+  The page's unversioned CDN requests are pointed at the release; the
+  answer names the release that ran (`ui5Version`). `verify_app` passes it
+  to its boot stage. OpenUI5 from the CDN, not a system's SAPUI5: no
+  SAPUI5-only library, not the system's patch level or theme.
+
+- **`run_app { a11y }` / `verify_app { a11y }`: accessibility on the
+  rendered app** (lib/a11y.mjs). On the control tree, not the DOM, and only
+  what the app can fix from ABAP: an input-like control no Label refers to,
+  an icon-only Button without tooltip, text below 4.5:1 where the app styled
+  it (the theme's own contrast is counted, not listed), a control Tab never
+  reaches. Each finding names the control, its id and binding and the fix.
+  Chosen over axe-core by a run on the same page: axe reported the contrast
+  and four `region` findings of UI5's page structure, and missed the
+  unlabelled input and the icon-only button.
+
+- **`test_data`: rows for the tables of a project.** An app that SELECTs
+  from its own tables showed an empty screen everywhere this server runs it.
+  `test_data` writes `<table>.tabu.json` beside each `.tabl.xml` - the
+  browser playground's format - with values from the field's type and name,
+  unique keys, the same rows on every call. `deploy_folder` carries the file
+  into the sandbox (`<table>.tabl.rows.json`, outside the transpiler's input
+  filter), the build inserts the rows after it created the tables (both
+  layouts, the client from the runtime; a row naming a field the table does
+  not have fails the build with the row named), `playground_link` carried
+  `.tabu.json` already, and `build_static`'s bundle inserts them after its
+  init (`seed.mjs`). The build fingerprint is `v2`: a build from before has
+  no rows and is not answered as unchanged.
+
+- **A boot that ended in the framework's error dialog is no longer `ok`.**
+  `run_app`, `verify_app` and `verify_project` reported `booted: true, ok:
+  true` while the page showed "Application Error" (a control UI5 does not
+  have: `sap/m/Buton.js` 404) or "App Terminated" (a view UI5 could not
+  parse) - UI5 was up and controls were on the page. The frontend's overlay
+  (`.z2ui5ErrorDialog`) is now looked for after the boot and its text is the
+  error; a UI5 module answered 404 is an error that names it, no longer a
+  note about a theme.
+
 - **A preview in every pull request: `pr-preview-build.yml`,
   `pr-preview-comment.yml` and the `abap2ui5-preview` bin.** For each app
   class a pull request changes, a comment with the browser-playground link
