@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.6.1 - 2026-12-16
+
 - **`test_data` writes `data/<table>.tabu.json` beside the project folder**, no
   longer beside the table: a rows file in the package folder goes to the system
   with the next abapGit pull, and an agent asked whether it may write one rather
