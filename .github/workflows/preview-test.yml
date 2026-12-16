@@ -1,0 +1,11 @@
+# TEST ONLY - not for main. Calls the PR preview's build half on this
+# repository's own pull requests, with the server installed from this branch
+# (the published package has no abap2ui5-preview bin yet).
+name: abap2UI5 preview (test)
+on: pull_request
+jobs:
+  build:
+    uses: ./.github/workflows/pr-preview-build.yml
+    with:
+      paths: test-preview/src
+      server: github:abap2UI5/mcp-server#claude/preview-test-base
