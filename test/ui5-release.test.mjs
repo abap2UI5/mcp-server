@@ -34,7 +34,11 @@ test('newestPatch / resolveRelease: the newest 1.71 patch the CDN lists AND serv
   assert.equal(calls, 1);
   assert.deepEqual(await resolveRelease('newest', { fetchJson }), { release: null });
   assert.deepEqual(await resolveRelease(null), { release: null });
-  assert.deepEqual(await resolveRelease('1.96.40'), { release: '1.96.40' });
+  assert.deepEqual(await resolveRelease('1.96.40', { served: async () => true }), { release: '1.96.40' });
+  // a release the CDN no longer serves: a sentence that names the way out
+  assert.match((await resolveRelease('1.71.0', { served: async () => false })).error, /OpenUI5 1\.71\.0 is not on the CDN .*ui5: "oldest"/);
+  // the CDN out of reach: the release is taken as asked, and the boot says what failed
+  assert.deepEqual(await resolveRelease('1.96.40', { served: async () => { throw new Error('offline'); } }), { release: '1.96.40' });
   resetOverview();
   assert.match((await resolveRelease('oldest', { fetchJson, served: async () => false })).error, /serves none of the newest 1\.71 patches it lists \(1\.71\.83, 1\.71\.82, 1\.71\.9\)/);
   resetOverview();

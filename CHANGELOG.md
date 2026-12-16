@@ -14,7 +14,9 @@
   2026-12-16 that was 1.71.83, which answered 404 while 1.71.82 was served, and
   every `"oldest"` / `"both"` run reported "UI5 did not load". The release is now
   the newest listed patch whose `sap-ui-version.json` the CDN answers (the four
-  newest are tried).
+  newest are tried). A release the CDN does not serve (`"1.71.0"` - the CDN keeps only
+  the newest patches of a minor) is refused with that sentence and the way out
+  (`"oldest"`), instead of a boot that reports "UI5 did not load".
 
 - **`verify_project { ui5, a11y }`**, as `verify_app` has them since 1.6.0: the boot
   stage of a folder runs on another UI5 release (`"both"`: two pictures) and checks
