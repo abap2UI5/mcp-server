@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`ui5: "oldest"` failed whenever the CDN listed a 1.71 patch it did not
+  serve yet.** 1.6.0 took the newest patch of `versionoverview.json`; on
+  2026-12-16 that was 1.71.83, which answered 404 while 1.71.82 was served, and
+  every `"oldest"` / `"both"` run reported "UI5 did not load". The release is now
+  the newest listed patch whose `sap-ui-version.json` the CDN answers (the four
+  newest are tried).
+
+- **`verify_project { ui5, a11y }`**, as `verify_app` has them since 1.6.0: the boot
+  stage of a folder runs on another UI5 release (`"both"`: two pictures) and checks
+  accessibility. The short texts of a few `file` and `format` arguments are shorter to
+  make room in the `tools/list` budget.
+
 ## 1.6.0 - 2026-12-16
 
 - **`run_app { ui5 }`: the app on the oldest and the newest UI5.** `"oldest"`
