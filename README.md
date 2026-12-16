@@ -260,6 +260,13 @@ fix it.
 | `remove_app` | Delete a dev app from the sandbox, or list the deployed ones | the sandbox (as deploy_app) |
 | `playground_link` | An app as a **link the person opens**: the browser playground runs the class in their browser tab, source beside it - the link carries the source itself (deflated into the URL fragment), nothing is built or uploaded here. From `file`, a folder (`path`) or `abap_source`; `view` editor, app or full | nothing |
 | `report_issue` | Draft a GitHub issue for a defect in abap2UI5 or its tools for the user to file: a prefilled new-issue link, the markdown, and similar open issues. Posts nothing | nothing (the issue search is GitHub's public one) |
+| `tool_help` | The full description of one tool and of each of its arguments - the long text `tools/list` leaves out to stay small | nothing |
+
+The descriptions `tools/list` carries are short on purpose: every client sends
+the whole list with every turn, so each sentence there is paid for in every
+request. The long text of each tool - edge cases, defaults, the answer fields -
+is one `tool_help { "tool": "<name>" }` away, and a failed call ends with that
+pointer. A test pins a budget per tool and for the whole list.
 
 `verify_app` is the loop in one call: validate, deploy, build, unit tests and
 boot, stopping at the first stage that fails and reporting every stage before

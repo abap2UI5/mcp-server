@@ -67,6 +67,7 @@ import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fit
 import { getRenderer, dropRenderer, closeRenderers, rendererLooksDead, renderPages } from './lib/renderer.mjs';
 import { closeLintWorker } from './lib/lint-host.mjs';
 import { TOOLS } from './lib/tools.mjs';
+import { TOOL_HELP, toolHelp, helpPointer } from './lib/tool-help.mjs';
 import { annotate, TOOL_ANNOTATIONS, SYSTEM_TOOL_ANNOTATIONS } from './lib/annotations.mjs';
 import { serverInstructions } from './lib/instructions.mjs';
 import { explainRemoved } from './lib/removed-api.mjs';
@@ -1967,6 +1968,11 @@ async function handle(name, args = {}, ctx = {}) {
       if (image) reply.content.push(image);
       return reply;
     }
+    case 'tool_help': {
+      // the long text lib/tools.mjs keeps out of tools/list (lib/tool-help.mjs)
+      const help = toolHelp(args.tool);
+      return help ? text(help) : toolError(`unknown tool: ${args.tool} - one of ${Object.keys(TOOL_HELP).join(', ')}`);
+    }
     case 'setup_status': {
       // reads only: what resolves, what is built, what is missing and why
       return text(setupStatus());
@@ -2367,10 +2373,23 @@ server.setRequestHandler(CompleteRequestSchema, async (req) => {
     .slice(0, 100); // the protocol's ceiling per answer
   return { completion: { values, total: values.length, hasMore: false } };
 });
+/* A failed call ends with where the tool's long text is (tool_help): the
+ * descriptions in tools/list are short, and an error is the moment the rest
+ * of it is worth reading. A content item of its own, so the error text stays
+ * what it was. Not in the system mode, whose tools have no entry. */
+function withHelpPointer(name, result) {
+  if (SYSTEM || !result || !result.isError || !Array.isArray(result.content)) return result;
+  const pointer = helpPointer(name);
+  return pointer ? { ...result, content: [...result.content, { type: 'text', text: pointer }] } : result;
+}
+
 /* Every tool call, answered: the arguments checked, the call dispatched to
  * the system mode's handlers or the sandbox's, and a throw turned into the
  * tool error it is. Never registered on its own - answerToolCall below is. */
 async function dispatchToolCall(req, extra) {
+  return withHelpPointer(req.params.name, await callTool(req, extra));
+}
+async function callTool(req, extra) {
   try {
     checkStringArgs(ACTIVE_TOOLS.find((t) => t.name === req.params.name), req.params.arguments || {});
     if (SYSTEM) return await handleSystem(req.params.name, req.params.arguments || {}, { signal: extra && extra.signal });

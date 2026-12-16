@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **The tool list is less than half its size; the long text is `tool_help`.**
+  Every client sends `tools/list` with every turn, and it had grown to about
+  72,000 characters of JSON - some 18,000 tokens in every request of every
+  session, most of them edge cases an agent needs once. The descriptions
+  now say what picks the tool and how to call it (about 30,000 characters
+  for the whole list, the new tool included); nothing was dropped: the
+  previous text of every tool and argument is kept in `lib/tool-help.mjs`
+  and answered by the new tool `tool_help { "tool": "<name>" }`, and a
+  failed call ends with a pointer to it. `test/tool-budget.test.mjs` pins
+  the budgets so the list does not grow back.
+
 - **New tool `playground_link`: an app as a link the person opens.** The
   server could show an app to the AGENT (`run_app`, a picture) and had no
   way to show it to the person the agent works for. abap2UI5/browser-

@@ -1782,6 +1782,20 @@ legitimately slower.
   `--agent-setup`), a different side effect, and a result shape of its own
   (`written` / `merged` / `skipped` / `warnings` / `next`) that would
   otherwise have made one tool's answer two contracts under the 1.0 promise.
+- **Short in `tools/list`, whole in `tool_help`.** Every client sends the
+  tool list with every turn: on 1.5.0 it was about 72,000 characters of JSON
+  (some 18,000 tokens) in every request of every session, most of it edge
+  cases an agent needs once. The descriptions in `lib/tools.mjs` now carry
+  what picks the tool and calls it (the which-is-which sentences above stay
+  there); the long text - defaults, edge cases, the answer fields and why -
+  lives per tool (`details`) and per argument (`arguments`, an array item's
+  field as `<arg>[].<field>`) in `lib/tool-help.mjs`, answered by `tool_help`,
+  and every failed call ends with a second text item pointing there
+  (`withHelpPointer` in `server.mjs`, inside the dispatch so `answerToolCall`
+  stays the guard alone). A new detail goes into `lib/tool-help.mjs` first;
+  `test/tool-budget.test.mjs` pins the budgets (the whole list, per tool, per
+  description, per argument) and that every tool and argument has its long
+  text.
 - **`lib/repo-dirs.json` is THE rename history of the ecosystem**, and this
   repo owns it because this is the component that resolves the repos root.
   Per repo it carries the directory names a checkout can carry (newest first —
