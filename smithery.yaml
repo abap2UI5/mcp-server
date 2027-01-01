@@ -64,6 +64,9 @@ startCommand:
       A2UI5_MCP_UI:
         type: string
         description: "Whether app_start/app_describe/app_act declare their MCP Apps screen (ui://abap2ui5/app-screen): auto (default - when the client advertises the io.modelcontextprotocol/ui extension), on, off."
+      A2UI5_MCP_REMOTE_REF:
+        type: string
+        description: "Pins the read-only GitHub mirror per repository instead of reading the tip of main: <repository>=<ref>, comma-separated (abap2UI5=1.152.0,docs=4f2a9c1) - a tag, branch or commit. For a setup that needs the same answers next month. Unset (default): main. setup_status shows the pins and what in the variable named nothing."
       A2UI5_MCP_TOOLS:
         type: string
         description: "Narrows the tool list to the groups a setup uses, to save the tokens every turn pays for it: a comma-separated list of groups (knowledge, project, deploy, view, backend, run, app, verify) and/or tool names. Unset (default): every tool. setup_status and tool_help are always listed; setup_status says what is switched off."

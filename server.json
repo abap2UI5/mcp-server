@@ -127,6 +127,12 @@
           "isRequired": false
         },
         {
+          "name": "A2UI5_MCP_REMOTE_REF",
+          "description": "Pins the read-only GitHub mirror per repository instead of reading the tip of main: <repository>=<ref>, comma-separated (abap2UI5=1.152.0,docs=4f2a9c1) - a tag, branch or commit. For a setup that needs the same answers next month. Unset (default): main. setup_status shows the pins and what in the variable named nothing.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "A2UI5_MCP_TOOLS",
           "description": "Narrows the tool list to the groups a setup uses, to save the tokens every turn pays for it: a comma-separated list of groups (knowledge, project, deploy, view, backend, run, app, verify) and/or tool names. Unset (default): every tool. setup_status and tool_help are always listed; setup_status says what is switched off.",
           "format": "string",

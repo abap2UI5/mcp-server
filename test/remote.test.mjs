@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   hydrate, fetchRemoteFile, safeRelPath, isRemoteCheckout, readMarker, remoteRoot, remoteEnabled,
-  mirrorFresh, remoteStatus, lastHydrate, resetRemote, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES,
+  mirrorFresh, remoteStatus, lastHydrate, resetRemote, remoteRefs, REMOTE_REF_ENV, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES,
 } from '../lib/remote.mjs';
 import { resolveKey, REPO_DIRS } from '../lib/repos.mjs';
 import { privateDirProblem } from '../lib/private-dir.mjs';
@@ -17,7 +17,7 @@ import { TOOL_NAMES } from '../lib/tools.mjs';
 import { RESOURCE_URIS } from '../lib/resources.mjs';
 
 const ENV_VARS = ['A2UI5_HOME', 'AI_VIEW_CHECK_HOME', 'SAMPLES_CONTROLS_HOME', 'AI_DEMOKIT_HOME', 'SAMPLES_HOME', 'SAMPLES_STACK_HOME',
-  'APP_TEMPLATE_HOME', 'DOCS_HOME', 'ADDONS_HOME', 'A2UI5_MCP_REMOTE', 'A2UI5_MCP_OFFLINE', 'A2UI5_MCP_REMOTE_TTL_MS'];
+  'APP_TEMPLATE_HOME', 'DOCS_HOME', 'ADDONS_HOME', 'A2UI5_MCP_REMOTE', 'A2UI5_MCP_OFFLINE', 'A2UI5_MCP_REMOTE_TTL_MS', 'A2UI5_MCP_REMOTE_REF'];
 
 /* Every test runs with the mirror in its own temp dir and no repo env var
  * set, and puts the environment back afterwards. */
@@ -578,4 +578,52 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
   const near = bigBody(TEXT_MAX_BYTES - 10);
   const nearAt = await fetchRemoteFile('samples', 'src/zcl_near.clas.abap', { fetchImpl: async () => new Response(near.stream) });
   assert.equal(fs.statSync(nearAt).size, TEXT_MAX_BYTES - 10);
+}));
+
+/* A2UI5_MCP_REMOTE_REF: the mirror pinned per repository. */
+test('remoteRefs reads <repository>=<ref> pairs and reports what names nothing', () => {
+  assert.deepEqual(remoteRefs({}), { refs: {}, problems: [] });
+  const ok = remoteRefs({ [REMOTE_REF_ENV]: ' abap2UI5=1.152.0 , abap2UI5/docs=4f2a9c1,SAMPLES-CONTROLS=release/1.0 ' });
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.refs, { a2ui5: '1.152.0', docs: '4f2a9c1', corpus: 'release/1.0' });
+  const bad = remoteRefs({ [REMOTE_REF_ENV]: 'abap2UI5,nope=main,docs=../../etc,docs=a b,=x,samples=v1' });
+  assert.deepEqual(bad.refs, { samples: 'v1' });
+  assert.equal(bad.problems.length, 5);
+  assert.match(bad.problems[0], /'abap2UI5' is not <repository>=<ref>/);
+  assert.match(bad.problems[1], /'nope=main' names no mirrored repository \(.*abap2UI5.*docs.*\)/);
+  assert.match(bad.problems[2], /the ref is not a tag, branch or commit name/);
+});
+
+test('a pinned mirror is read from its ref, and a changed pin refetches whatever the TTL says', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `content of ${rel}`]));
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v1.2.3';
+  const pinned = fakeFetch(files);
+  const first = await hydrate('corpus', { fetchImpl: pinned });
+  assert.ok(first.fetched, JSON.stringify(first));
+  assert.ok(pinned.calls.length > 0);
+  for (const url of pinned.calls) assert.match(url, /\/abap2UI5\/samples-controls\/v1\.2\.3\//, url);
+  assert.equal(readMarker(remoteRoot('corpus')).branch, 'v1.2.3');
+  assert.equal(mirrorFresh('corpus'), true);
+  // a file read on demand, from the pinned ref
+  const demand = fakeFetch({ 'src/x.clas.abap': 'from v1.2.3' });
+  const at = await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: demand });
+  assert.match(demand.calls[0], /\/v1\.2\.3\/src\/x\.clas\.abap$/);
+  assert.equal(fs.readFileSync(at, 'utf8'), 'from v1.2.3');
+
+  // the pin moves: the fresh mirror is the other ref's, so it is fetched again - and the on-demand file goes
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v2.0.0';
+  assert.equal(mirrorFresh('corpus'), false);
+  const moved = fakeFetch(files);
+  const second = await hydrate('corpus', { fetchImpl: moved });
+  assert.ok(second.fetched);
+  for (const url of moved.calls) assert.match(url, /\/v2\.0\.0\//, url);
+  assert.ok(!fs.existsSync(at), 'a file of the other ref stayed in the mirror');
+
+  // the pin is taken away: main again
+  delete process.env[REMOTE_REF_ENV];
+  assert.equal(mirrorFresh('corpus'), false);
+  const main = fakeFetch(files);
+  await hydrate('corpus', { fetchImpl: main });
+  for (const url of main.calls) assert.match(url, /\/samples-controls\/main\//, url);
+  assert.equal(mirrorFresh('corpus'), true);
 }));
