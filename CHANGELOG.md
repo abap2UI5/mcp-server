@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A wrong-typed argument is swept for every tool.**
+  `test/wrong-arguments.test.mjs` calls each listed tool with its arguments
+  swapped to wrong types, all null, nested lists and hostile values, and fails
+  on an answer that carries an escaped exception instead of a sentence. The
+  sweep found none in the 42 tools; it is there so that it stays that way.
 - **`migrate_report { deploy: true }` works with the current abap-cloud-gui again.**
   The addon's runtime takes its utilities, popups and stores from
   [ui-toolkit](https://github.com/abap2UI5-addons/ui-toolkit) since its release

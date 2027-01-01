@@ -99,7 +99,9 @@ outside all of them.
    dispatchToolCall(...))`. Do not register a second one, return around it, or
    use the SDK's `registerTool`; no `lib/` module may name
    `CallToolRequestSchema` (`test/answer-guard.test.mjs`). An answer that can
-   grow pages against `lib/budget.mjs`.
+   grow pages against `lib/budget.mjs`. An argument of the wrong type is
+   answered in words, never with an escaped exception
+   (`test/wrong-arguments.test.mjs` sweeps every tool).
 5. **A set environment variable is authoritative.** A value that cannot be
    used is reported, never papered over with a guess or a fallback. Every
    variable the code reads is in `server.json`, and the other way round

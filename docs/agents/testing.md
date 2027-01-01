@@ -28,6 +28,11 @@ importing it in a test hangs the run rather than failing it — which is why
 it. `test/missing-siblings.test.mjs` boots the real server with the sibling env
 vars pointed at nonexistent directories and asserts every sibling-dependent
 tool degrades with its actionable error (this one runs everywhere);
+`test/wrong-arguments.test.mjs` calls every listed tool with each argument
+swapped to a wrong type, all null, all nested lists and hostile values, and
+fails on an answer that carries an escaped exception (`Cannot read properties
+of null`, `x.trim is not a function`, a stack frame) - the arguments come from
+`tools/list`, so a new tool is swept the day it is listed;
 `test/view-check-install.test.mjs` copies `lib/` into the layouts npm leaves
 behind (the npx hoist, a nested install, a deeper hoist, a project's own
 devDependency) and asserts `resolveViewCheck` finds the installed linter in
