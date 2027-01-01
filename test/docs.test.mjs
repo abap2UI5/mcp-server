@@ -66,7 +66,7 @@ test('the documents give the popups lookup in the order resolvePopups takes it',
     const said = (text) => order.map((n) => text.indexOf(n));
     for (const [file, text] of [
       ['README.md', /at `POPUPS_HOME`(.*?)in that order/.exec(flat('README.md'))?.[1]],
-      ['AGENTS.md', /\(`POPUPS_HOME`(.*?)`resolvePopups`\)/.exec(flat('AGENTS.md'))?.[1]],
+      ['docs/agents/siblings.md', /\(`POPUPS_HOME`(.*?)`resolvePopups`\)/.exec(flat('docs/agents/siblings.md'))?.[1]],
       ['server.json', JSON.parse(read('server.json')).packages[0].environmentVariables.find((v) => v.name === 'POPUPS_HOME')?.description],
     ]) {
       assert.ok(text, `${file} names where the popups are looked for`);

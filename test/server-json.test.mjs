@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkRepo, serverJsonProblems, envVarsReadByServer, NOT_LISTED, PASSED_THROUGH,
+  checkRepo, serverJsonProblems, envVarsReadByServer, NOT_LISTED, PASSED_THROUGH, renderEnvTable, envDocProblems, ENV_DOC,
   manifestProblems, renderSmithery, smitheryCommandFunction, SMITHERY_BIN,
 } from '../scripts/check-server-json.mjs';
 
@@ -138,4 +138,25 @@ test('a smithery.yaml or glama.json that drifts fails the gate', () => {
   assert.ok(manifestProblems({ pkg, server, smithery, glama: { ...glama, maintainers: ['not a user name'] } }).some((p) => /maintainers/.test(p)));
   assert.ok(manifestProblems({ pkg, server, smithery, glama: { ...glama, npm: pkg.name } }).some((p) => /does not describe/.test(p)));
   assert.ok(manifestProblems({ pkg, server, smithery, glama: null }).length >= 2, 'a missing glama.json is reported');
+});
+
+/* The table of the environment variables in docs/agents/environment.md is
+ * rendered from server.json, like smithery.yaml: a hand edit, a variable
+ * added to server.json without --sync, or a page without the block fails. */
+test('the environment table of the agent documentation is what server.json renders to', () => {
+  const { server, envDoc } = checkRepo();
+  assert.deepEqual(envDocProblems({ server, doc: envDoc }), []);
+  const table = renderEnvTable({ server });
+  for (const v of server.packages[0].environmentVariables) assert.ok(table.includes(`| \`${v.name}\` |`), `${v.name} has a row`);
+  for (const name of Object.keys(NOT_LISTED)) assert.ok(table.includes(`| \`${name}\` |`), `${name} (not listed) has a row`);
+  // every row is one table row: a pipe inside a description is escaped
+  for (const line of table.split('\n').filter((l) => l.startsWith('| `'))) {
+    assert.equal(line.replace(/\\\|/g, '').split('|').length, 4, line);
+  }
+  // a new variable without --sync, a hand edit, a page without the block
+  const more = structuredClone(server);
+  more.packages[0].environmentVariables.push({ name: 'A2UI5_MCP_NEW', description: 'new', format: 'string', isRequired: false });
+  assert.ok(envDocProblems({ server: more, doc: envDoc }).some((p) => /not what server\.json renders to/.test(p)));
+  assert.ok(envDocProblems({ server, doc: envDoc.replace('| `A2UI5_HOME` |', '| `A2UI5_HOME` | edited') }).some((p) => /--sync/.test(p)));
+  assert.ok(envDocProblems({ server, doc: '# nothing here' }).some((p) => p.includes(ENV_DOC) && /no environment table/.test(p)));
 });

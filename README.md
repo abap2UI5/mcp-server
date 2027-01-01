@@ -787,6 +787,19 @@ duplicates none of their content:
   framework clone as the default. Everything it installs lives in
   `~/.abap2ui5-mcp` and is safe to delete.
 - **Port:** the backend listens on 3000 (`A2UI5_MCP_PORT` overrides).
+- **Fewer tools:** every client sends the whole tool list with every request.
+  `A2UI5_MCP_TOOLS` narrows it to the groups a setup uses - `knowledge`,
+  `project`, `view`, `deploy`, `backend`, `run`, `app`, `verify` - and to
+  single tools, comma-separated: `A2UI5_MCP_TOOLS=knowledge,view` is the cheap
+  half alone (about a third of the list), `knowledge,view,lint_abap` adds
+  the lint. `setup_status` and `tool_help` are always there, and
+  `setup_status` says what is switched off and what in the variable named
+  nothing. Unset: every tool.
+- **The same answers next month:** without a checkout the knowledge tools
+  read the tip of each repository's `main`. `A2UI5_MCP_REMOTE_REF` pins that
+  per repository to a tag, a branch or a commit
+  (`abap2UI5=1.152.0,docs=4f2a9c1`); a repository it does not name stays on
+  `main`.
 - **The lint:** `deploy_app` lints with app-template's abaplint config.
   On the npm backend a long-lived worker keeps `@abaplint/core` (installed
   beside `@abaplint/cli` at the same version) with the framework parsed, so
@@ -877,11 +890,14 @@ duplicates none of their content:
 
 ```sh
 npm ci
-npm test
+npm run check    # the manifests gate, ESLint and the tests
 ```
 
-`AGENTS.md` carries the conventions, `CONTRIBUTING.md` and `RELEASING.md` the
-rest of the workflow.
+`AGENTS.md` carries the layout and the rules that apply to every change, and
+points at one page per subsystem under [`docs/agents/`](docs/agents/) - the
+environment variables are a table there
+([environment.md](docs/agents/environment.md)). `CONTRIBUTING.md` and
+`RELEASING.md` carry the rest of the workflow.
 
 `bench/` is [abap2UI5-bench](bench/README.md): how often an AI agent's
 abap2UI5 app passes the template's gates, with and without this server. It is

@@ -87,12 +87,35 @@ test('the README system-mode tables list exactly the SYSTEM_TOOLS and the write 
     'a tool table row outside the "Tools" and "System mode" sections is checked by nothing');
 });
 
-/* The same statement where an agent working on this repository reads it. */
-test('AGENTS.md says the write half is opt-in, experimental and only tested against the fake system', () => {
-  const agents = read('AGENTS.md').replace(/\s+/g, ' ');
-  assert.match(agents, /A2UI5_MCP_SYSTEM_WRITE=1/);
-  assert.match(agents, /only been tested against the fake system[^.]*not[^.]*real/i);
-  for (const name of SYSTEM_WRITE_TOOL_NAMES) assert.ok(agents.includes(`\`${name}\``), `AGENTS.md names ${name}`);
+/* The same statement where an agent working on this repository reads it:
+ * the system mode's page of the agent documentation. */
+test('docs/agents/system-mode.md says the write half is opt-in, experimental and only tested against the fake system', () => {
+  const page = read('docs/agents/system-mode.md').replace(/\s+/g, ' ');
+  assert.match(page, /A2UI5_MCP_SYSTEM_WRITE=1/);
+  assert.match(page, /only been tested against the fake system[^.]*not[^.]*real/i);
+  for (const name of SYSTEM_WRITE_TOOL_NAMES) assert.ok(page.includes(`\`${name}\``), `docs/agents/system-mode.md names ${name}`);
+});
+
+/* AGENTS.md is the core an agent reads whole, and the pages under
+ * docs/agents/ are what it points at. It was one file of 144 KB once - some
+ * 36,000 tokens before the first line of code was read - because every fact
+ * about one module was appended to it. The budget keeps the core a core; a
+ * page the table does not name is a page nobody is sent to. */
+const AGENTS_BUDGET = 20_000;
+test('AGENTS.md stays a core: inside its budget, and its table names every page under docs/agents/', () => {
+  const agents = read('AGENTS.md');
+  assert.ok(agents.length <= AGENTS_BUDGET,
+    `AGENTS.md is ${agents.length} characters, the budget is ${AGENTS_BUDGET} - a fact about one subsystem belongs on its page under docs/agents/`);
+  const pages = fs.readdirSync(path.join(ROOT, 'docs', 'agents')).filter((f) => f.endsWith('.md')).sort();
+  const linked = [...agents.matchAll(/\]\(docs\/agents\/([a-z0-9-]+\.md)\)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(linked)].sort(), pages, 'the pages AGENTS.md links and the files under docs/agents/ differ');
+  for (const page of pages) {
+    // a link written out as an example sits in a code span, and is no link
+    const text = read(`docs/agents/${page}`).replace(/`[^`\n]*`/g, '');
+    for (const [, target] of text.matchAll(/\]\(((?!https?:|#)[^)#]+)(?:#[^)]*)?\)/g)) {
+      assert.ok(fs.existsSync(path.resolve(ROOT, 'docs', 'agents', target)), `docs/agents/${page} links ${target}, which does not exist`);
+    }
+  }
 });
 
 /* Anywhere a document writes the COUNT out ("14 tools"), it is making a claim
@@ -118,6 +141,7 @@ test('AGENTS.md says the write half is opt-in, experimental and only tested agai
  */
 const COUNT_FILES = [
   'README.md', 'AGENTS.md', 'server.mjs', 'CONTRIBUTING.md',
+  ...fs.readdirSync(path.join(ROOT, 'docs', 'agents')).filter((f) => f.endsWith('.md')).map((f) => `docs/agents/${f}`),
   ...fs.readdirSync(path.join(ROOT, 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`),
 ];
 
@@ -322,7 +346,7 @@ test('the stdio suites derive their name lists instead of keeping copies', () =>
  * answers carry were named nowhere an agent looks. The cheap half of
  * keeping that true: every paging argument a schema declares is named in
  * its tool's description, and every `...Cut` field the code answers with is
- * in AGENTS.md's vocabulary and in some tool's description. */
+ * in the vocabulary of docs/agents/maintenance-traps.md and in some tool's description. */
 test('every paging argument a tool declares is named in its description', () => {
   for (const t of [...TOOLS, ...SYSTEM_TOOLS, ...SYSTEM_WRITE_TOOLS]) {
     for (const arg of ['offset', 'from_line', 'files']) {
@@ -332,17 +356,17 @@ test('every paging argument a tool declares is named in its description', () => 
   }
 });
 
-test('every ...Cut field the answers carry is in the AGENTS.md vocabulary and in a tool description', () => {
+test('every ...Cut field the answers carry is in the paging vocabulary (docs/agents/maintenance-traps.md) and in a tool description', () => {
   const code = [path.join(ROOT, 'server.mjs'), ...fs.readdirSync(path.join(ROOT, 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => path.join(ROOT, 'lib', f))]
     .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   const fields = [...new Set([...code.matchAll(/\b([a-z][A-Za-z]*Cut)\b\s*(?=:|\}|,)/g)].map((m) => m[1]))];
   assert.ok(fields.length >= 5, `found only ${fields.join(', ')} - the pattern no longer sees the answers`);
-  const agents = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
-  const vocabulary = /One vocabulary for it, in every tool[\s\S]*?A new paging field takes one of these names/.exec(agents);
-  assert.ok(vocabulary, 'AGENTS.md lost its paging vocabulary paragraph');
+  const traps = fs.readFileSync(path.join(ROOT, 'docs', 'agents', 'maintenance-traps.md'), 'utf8');
+  const vocabulary = /One vocabulary for it, in every tool[\s\S]*?A new paging field takes one of these names/.exec(traps);
+  assert.ok(vocabulary, 'docs/agents/maintenance-traps.md lost its paging vocabulary paragraph');
   const descriptions = [...TOOLS, ...SYSTEM_TOOLS, ...SYSTEM_WRITE_TOOLS].map((t) => t.description).join('\n');
   for (const f of fields) {
-    assert.ok(vocabulary[0].includes(`\`${f}\``), `${f} is answered but missing from AGENTS.md's paging vocabulary`);
+    assert.ok(vocabulary[0].includes(`\`${f}\``), `${f} is answered but missing from the paging vocabulary in docs/agents/maintenance-traps.md`);
     assert.ok(descriptions.includes(`\`${f}\``), `${f} is answered but no tool description names it`);
   }
 });

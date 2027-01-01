@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- **`A2UI5_MCP_TOOLS`: a shorter tool list.** Every client sends the whole list
+  with every request - about 32,000 characters. The variable narrows it to the
+  groups a setup uses (`knowledge`, `project`, `view`, `deploy`, `backend`,
+  `run`, `app`, `verify`) and to single tools, comma-separated;
+  `knowledge,view` is about a third of it. `setup_status` and `tool_help` are
+  always on, `setup_status` names what is switched off and what in the variable
+  named nothing, and a switched-off tool is refused with a sentence that names
+  the variable. Unset: every tool, as before.
+
+- **`A2UI5_MCP_REMOTE_REF`: the GitHub mirror pinned.** Without a checkout the
+  knowledge tools read the tip of each repository's `main`, so one release of
+  this server answered differently from one day to the next. The variable
+  names a tag, a branch or a commit per repository
+  (`abap2UI5=1.152.0,docs=4f2a9c1`); a changed pin refetches at the next call,
+  and `setup_status` shows the pins. Unset: `main`, as before.
+
+- **The tool handlers left `server.mjs`.** Its `handle` was one `switch` of
+  1,800 lines that nothing could call without starting the server. Each tool's
+  handler is now a function in the module of its group (`lib/handlers-*.mjs`),
+  registered in `lib/handlers.mjs` and called in-process by the tests;
+  `server.mjs` is the wiring and the one guarded `tools/call` registration.
+  No tool changes its answer.
+
+- **CI every night, on Node 24 and on Windows, with ESLint and a skip gate.**
+  The `smoke` job reads the siblings at the tip of their `main`, and a rename
+  there was only noticed at the next push here: `ci.yml` now also runs on a
+  schedule. `test` runs on Node 22 and 24, a `windows` job runs the suite on
+  Windows (informational until it has been green once), `lint` runs ESLint
+  (`npm run lint`), and `scripts/check-skips.mjs` fails `smoke` and `browser`
+  on a test that skipped itself for a reason the job does not allow - the
+  `migrate_report` tests, which need an abap-cloud-gui checkout no job clones,
+  are now named there as not covered instead of skipping unread.
+
+- **`AGENTS.md` is a core of 15 KB, and the rest is one page per subsystem**
+  under `docs/agents/`. It was one file of 144 KB that every agent working on
+  this repository read before its first line of code. The environment
+  variables, a single running sentence there, are a table rendered from
+  `server.json` (`docs/agents/environment.md`, `check:server-json --sync`);
+  `test/tool-surface.test.mjs` holds `AGENTS.md` to a budget and to naming
+  every page.
+
 ## 1.6.1 - 2026-12-16
 
 - **`test_data` writes `data/<table>.tabu.json` beside the project folder**, no

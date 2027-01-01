@@ -282,7 +282,7 @@ needs from the declaration: npm checks an optional peer that IS installed as
 strictly as a regular one (an out-of-range linter answers ERESOLVE either
 way — tested), so optional buys the choice, not a laxer install. What the
 declaration costs: the range has to MOVE with the linter's minor (the
-`compatibility surface` in AGENTS.md says how), and `npm install` in this
+compatibility surface, `docs/agents/compatibility.md`, says how), and `npm install` in this
 checkout now installs the linter too (npm installs a root's own regular
 peer), which is why the lockfile carries it and `npm ci` in CI runs the
 lintopts and fix-view suites against the published linter. The playwright
@@ -311,8 +311,8 @@ after the tag. Worth remembering before cutting one.
 of `package.json`'s**: the server installs whatever release the registry
 names as latest (or `A2UI5_MCP_RUNTIME_VERSION` pins), at runtime. A new
 framework release reaches users of an unchanged server within a day. What
-has to hold across such a release is written down in AGENTS.md (the
-compatibility surface); the integration test is the check - run it after
+has to hold across such a release is written down in
+`docs/agents/compatibility.md` (the compatibility surface); the integration test is the check - run it after
 the framework publishes, not only before this server does.
 
 ## After a release
