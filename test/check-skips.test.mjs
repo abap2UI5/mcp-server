@@ -47,13 +47,14 @@ test('judgeSkips: only the allowed ids excuse a skip; an unknown id and an unexp
   assert.equal(none.ok, false);
   assert.equal(none.unexpected.length, 4);
 
-  const some = judgeSkips(skips, ['chromium', 'built-backend', 'abap-cloud-gui', 'protocol']);
+  // the converter's skip was allowed once (no job cloned abap-cloud-gui); the smoke job clones it now, so it is a skip like any other
+  const some = judgeSkips(skips, ['chromium', 'built-backend', 'protocol']);
   assert.equal(some.ok, false);
-  assert.deepEqual(some.unexpected, [{ name: 'something new', reason: 'the moon is full' }]);
+  assert.deepEqual(some.unexpected.map((s) => s.name), ['the converter', 'something new']);
   assert.deepEqual(some.allowed.chromium, ['a browser test']);
   assert.deepEqual(some.unused, ['protocol']);
 
-  const clean = judgeSkips(skips.slice(0, 3), ['chromium', 'built-backend', 'abap-cloud-gui']);
+  const clean = judgeSkips(skips.slice(0, 2), ['chromium', 'built-backend']);
   assert.equal(clean.ok, true);
 
   const typo = judgeSkips([], ['chromiun']);
@@ -79,13 +80,13 @@ test('the script: exit 0 with the allowances named, exit 1 on an unexpected skip
   try {
     const file = path.join(dir, 'run.tap');
     fs.writeFileSync(file, TAP);
-    const bad = spawnSync(process.execPath, [SCRIPT, file, '--allow', 'chromium', 'built-backend', 'abap-cloud-gui'], { encoding: 'utf8' });
+    const bad = spawnSync(process.execPath, [SCRIPT, file, '--allow', 'chromium', 'built-backend'], { encoding: 'utf8' });
     assert.equal(bad.status, 1, bad.stderr);
     assert.match(bad.stderr, /something new\n\s+the moon is full/);
     assert.match(bad.stdout, /skipped, allowed \(chromium\): 1 test/);
 
-    fs.writeFileSync(file, TAP.replace('ok 5 - something new # SKIP the moon is full', 'ok 5 - something new'));
-    const good = spawnSync(process.execPath, [SCRIPT, file, '--allow', 'chromium', 'built-backend', 'abap-cloud-gui', 'protocol'], { encoding: 'utf8' });
+    fs.writeFileSync(file, TAP.replace('ok 5 - something new # SKIP the moon is full', 'ok 5 - something new').replace(/ok 4 - the converter # SKIP .*/, 'ok 4 - the converter'));
+    const good = spawnSync(process.execPath, [SCRIPT, file, '--allow', 'chromium', 'built-backend', 'protocol'], { encoding: 'utf8' });
     assert.equal(good.status, 0, good.stderr);
     assert.match(good.stdout, /note: --allow protocol matched no skip/);
     assert.match(good.stdout, /check-skips ok/);

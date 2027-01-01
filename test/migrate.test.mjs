@@ -6,8 +6,8 @@
 // checkout. The missing-checkout message is pinned in
 // test/missing-siblings.test.mjs.
 //
-// The deploy test (deploy: true) also needs the popups (POPUPS_HOME, or
-// .deps/popups / build/popups of the checkout, or ../popups) and the network
+// The deploy test (deploy: true) also needs a ui-toolkit checkout (UI_KIT_HOME,
+// or .deps/ui-kit of the checkout, or ../ui-toolkit beside it) and the network
 // of test/npm-integration.test.mjs - it builds on the published
 // @abap2ui5/node-runtime in a workspace of its own - and runs only under
 // A2UI5_MCP_NETWORK_TESTS=1 (skipping with A2UI5_MCP_SKIP_NETWORK_TESTS=1)
@@ -19,7 +19,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { programNameOf, validTargetClass, resolvePopups, loadConverter, migrateReport, deployFiles, POPUP_FILES, transpilerHazards, codeOfLine, KernelEscapeError } from '../lib/migrate.mjs';
+import {
+  programNameOf, validTargetClass, resolveUiKit, uiKitOf, uiKitPin, headCommit, loadConverter, migrateReport, deployFiles,
+  UI_KIT_PROBE, UI_KIT_REPOSITORY, SetupError, transpilerHazards, codeOfLine, KernelEscapeError,
+} from '../lib/migrate.mjs';
 import { resolveCloudGui } from '../lib/repos.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,72 +51,155 @@ test('validTargetClass: an ABAP class name of at most 30 characters', () => {
   for (const bad of ['', 'zcl-x', '../zcl_x', 'z'.repeat(31), 42, null]) assert.equal(validTargetClass(bad), false, String(bad));
 });
 
-test('resolvePopups: POPUPS_HOME is authoritative, else .deps/popups of the checkout', () => {
+/* A made-up abap-cloud-gui checkout and a ui-toolkit checkout, for the tests
+ * of the deploy half: no converter, no network. `objects` is what the addon's
+ * scripts/ui-kit.mjs exports as UI_KIT_OBJECTS. */
+const put = (f, t = '') => {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, t);
+};
+const KIT_OBJECTS = ['01/z2ui5_cl_utk_pop_select.clas', '03/z2ui5_if_utk_var_source.intf', '02/z2ui5_utk1.tabl'];
+function fakeCheckouts(base, { objects = KIT_OBJECTS, kitAt = 'gui/.deps/ui-kit', script = true } = {}) {
+  const gui = path.join(base, 'gui');
+  const kit = path.join(base, ...kitAt.split('/'));
+  put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_report.clas.abap'));
+  put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_report.clas.xml'));
+  put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_list.clas.testclasses.abap'));
+  put(path.join(gui, 'src', '01', 'package.devc.xml'));
+  if (script) put(path.join(gui, 'scripts', 'ui-kit.mjs'), `export const UI_KIT_OBJECTS = ${JSON.stringify(objects)};\n`);
+  // src/00 whole, its packages too; of the other packages only what the list names
+  put(path.join(kit, 'src', '00', 'z2ui5_cl_utk_util_context.clas.abap'));
+  put(path.join(kit, 'src', '00', 'z2ui5_cl_utk_util_context.clas.testclasses.abap'));
+  put(path.join(kit, 'src', '00', 'abaplint.json'));
+  put(path.join(kit, 'src', '00', '01', 'z2ui5_if_utk_ajs.intf.abap'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_select.clas.abap'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_select.clas.locals_imp.abap'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_select.clas.testclasses.abap'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_select.clas.xml'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_select_more.clas.abap'));
+  put(path.join(kit, 'src', '01', 'z2ui5_cl_utk_pop_to_pdf.clas.abap'));
+  put(path.join(kit, 'src', '03', 'z2ui5_if_utk_var_source.intf.abap'));
+  put(path.join(kit, 'src', '03', 'z2ui5_if_utk_var_source.intf.xml'));
+  put(path.join(kit, 'src', '02', 'z2ui5_utk1.tabl.xml'));
+  return { gui, kit };
+}
+const inTemp = (fn) => async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-migrate-'));
   try {
-    const gui = path.join(base, 'abap-cloud-gui');
-    const popups = path.join(gui, '.deps', 'popups');
-    fs.mkdirSync(path.join(popups, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(popups, 'src', 'z2ui5_cl_popup_to_select.clas.abap'), '');
-    assert.equal(resolvePopups(gui, {}), popups);
-    assert.equal(resolvePopups(gui, { POPUPS_HOME: path.join(base, 'nowhere') }), null, 'a set POPUPS_HOME that points nowhere is not guessed around');
-    assert.equal(resolvePopups(null, {}), null);
+    await fn(base);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
-});
+};
 
-test('deployFiles: the class, src/01 (its tables and data elements too) and the popups it calls - every file of each object, test includes left out', () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-migrate-'));
-  try {
-    const gui = path.join(base, 'gui');
-    const popups = path.join(base, 'popups');
-    const put = (f, t = '') => {
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, t);
-    };
-    put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_report.clas.abap'));
-    put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_report.clas.xml'));
-    put(path.join(gui, 'src', '01', 'z2ui5_cl_cgui_list.clas.testclasses.abap'));
-    put(path.join(gui, 'src', '01', 'package.devc.xml'));
-    put(path.join(gui, 'src', '01', 'z2ui5_cgui_var.tabl.xml'));
-    put(path.join(gui, 'src', '01', 'z2ui5_cgui_var_name.dtel.xml'));
-    put(path.join(popups, 'src', '00', 'z2ui5_cl_popup_context.clas.abap'));
-    for (const p of POPUP_FILES.slice(1)) put(path.join(popups, p));
-    put(path.join(popups, 'src', 'z2ui5_cl_popup_file_dl.clas.abap'));
-    const box = path.join(base, 'box');
-    const gate = (n) => {
-      if (!/^[zy]/.test(n)) throw new Error(`invalid class name '${n}'`);
-      return n;
-    };
-    const { support } = deployFiles({ files: { 'zcl_x.clas.abap': 'X', 'zcl_x.clas.xml': 'Y' }, dir: box, cloudGui: gui, popups, classNameOf: gate });
-    assert.deepEqual(fs.readdirSync(box).sort(), [
-      'z2ui5_cgui_var.tabl.xml', 'z2ui5_cgui_var_name.dtel.xml', 'z2ui5_cl_cgui_report.clas.abap', 'z2ui5_cl_cgui_report.clas.xml', 'z2ui5_cl_popup_context.clas.abap',
-      'z2ui5_cl_popup_get_range.clas.abap', 'z2ui5_cl_popup_input_val.clas.abap', 'z2ui5_cl_popup_to_confirm.clas.abap',
-      'z2ui5_cl_popup_to_select.clas.abap', 'zcl_x.clas.abap', 'zcl_x.clas.xml',
-    ]);
-    assert.ok(support.includes('z2ui5_cgui_var'), 'the variant store\'s table goes along');
-    assert.ok(support.includes('z2ui5_cl_cgui_report'));
-    assert.throws(() => deployFiles({ files: { 'bad.clas.abap': '' }, dir: box, cloudGui: gui, popups, classNameOf: gate }), /invalid class name/);
-    // a refused name refuses the deploy before any file is written
-    const fresh = path.join(base, 'fresh');
-    assert.throws(() => deployFiles({ files: { '#abc#cl_x.clas.abap': '' }, dir: fresh, cloudGui: gui, popups, classNameOf: gate }), /invalid class name/);
-    assert.equal(fs.existsSync(fresh), false, 'the support classes were copied in before the class name was refused');
-  } finally {
-    fs.rmSync(base, { recursive: true, force: true });
+test('resolveUiKit: UI_KIT_HOME is authoritative, else .deps/ui-kit of the checkout, else ../ui-toolkit beside it', inTemp((base) => {
+  const { gui, kit } = fakeCheckouts(base);
+  assert.equal(resolveUiKit(gui, {}), kit);
+  assert.equal(resolveUiKit(gui, { UI_KIT_HOME: path.join(base, 'nowhere') }), null, 'a set UI_KIT_HOME that points nowhere is not guessed around');
+  assert.equal(resolveUiKit(gui, { UI_KIT_HOME: kit }), kit);
+  assert.equal(resolveUiKit(null, {}), null);
+  // a directory without the probe is no checkout
+  fs.rmSync(path.join(kit, UI_KIT_PROBE));
+  assert.equal(resolveUiKit(gui, {}), null);
+  const beside = fakeCheckouts(path.join(base, 'b'), { kitAt: 'ui-toolkit' });
+  assert.equal(resolveUiKit(beside.gui, {}), beside.kit);
+}));
+
+test('headCommit: a detached HEAD, a branch by its ref file or by packed-refs - read without git', inTemp((base) => {
+  const sha = 'be82fc699139333ce3af44fb34f845dd920a723d';
+  const repo = (name, files) => {
+    for (const [f, t] of Object.entries(files)) put(path.join(base, name, '.git', f), t);
+    return path.join(base, name);
+  };
+  assert.equal(headCommit(repo('detached', { HEAD: `${sha}\n` })), sha);
+  assert.equal(headCommit(repo('branch', { HEAD: 'ref: refs/heads/main\n', 'refs/heads/main': `${sha}\n` })), sha);
+  assert.equal(headCommit(repo('packed', { HEAD: 'ref: refs/heads/main\n', 'packed-refs': `# pack-refs\n${'0'.repeat(40)} refs/heads/other\n${sha} refs/heads/main\n` })), sha);
+  assert.equal(headCommit(repo('odd', { HEAD: 'ref: refs/heads/../../x\n' })), null);
+  assert.equal(headCommit(path.join(base, 'no-git')), null);
+}));
+
+test('uiKitOf: the list is the checkout\'s own UI_KIT_OBJECTS, with the pin and the commit - and every way it is not there names the fix', inTemp(async (base) => {
+  const sha = 'be82fc699139333ce3af44fb34f845dd920a723d';
+  const { gui, kit } = fakeCheckouts(base);
+  // no pin, no .git: both unknown, and that is no error
+  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: null, commit: null });
+  put(path.join(gui, '.github', 'deps.json'), JSON.stringify({ [UI_KIT_REPOSITORY]: { branch: 'main', sha } }));
+  put(path.join(kit, '.git', 'HEAD'), `${'a'.repeat(40)}\n`);
+  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: sha, commit: 'a'.repeat(40) });
+  assert.equal(uiKitPin(gui), sha);
+  // the list follows the checkout: a changed script is read again, not served from the module cache
+  const script = path.join(gui, 'scripts', 'ui-kit.mjs');
+  fs.writeFileSync(script, 'export const UI_KIT_OBJECTS = ["02/z2ui5_utk1.tabl"];\n');
+  fs.utimesSync(script, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual((await uiKitOf(gui, {})).objects, ['02/z2ui5_utk1.tabl']);
+
+  // a UI_KIT_HOME that is no checkout: said, not guessed around
+  await assert.rejects(uiKitOf(gui, { UI_KIT_HOME: path.join(base, 'nowhere') }),
+    (e) => e instanceof SetupError && /UI_KIT_HOME is set to .*nowhere, which is no ui-toolkit checkout/.test(e.message));
+  // no ui-toolkit checkout: where to clone it, and the commit the addon pins
+  fs.rmSync(kit, { recursive: true });
+  await assert.rejects(uiKitOf(gui, {}), (e) => e instanceof SetupError
+    && e.message.includes(`clone https://github.com/${UI_KIT_REPOSITORY} into ${path.join(gui, '.deps', 'ui-kit')}`)
+    && e.message.includes(`at the commit the addon pins (${sha})`) && /UI_KIT_HOME/.test(e.message));
+  // a list that is not a list of objects below src/: the contract changed
+  for (const bad of ['export const UI_KIT_OBJECTS = ["../../etc/passwd.clas"];', 'export const UI_KIT_OBJECTS = [];', 'export const OTHER = 1;', 'export const UI_KIT_OBJECTS = ["01/x.prog"];']) {
+    const other = fakeCheckouts(fs.mkdtempSync(path.join(base, 'bad-')));
+    fs.writeFileSync(path.join(other.gui, 'scripts', 'ui-kit.mjs'), `${bad}\n`);
+    await assert.rejects(uiKitOf(other.gui, {}), (e) => e instanceof SetupError && /does not export UI_KIT_OBJECTS as a list/.test(e.message), bad);
   }
-});
+  // a checkout from before the addon used ui-toolkit: the release that has it
+  const old = fakeCheckouts(path.join(base, 'old'), { script: false });
+  await assert.rejects(uiKitOf(old.gui, {}),
+    (e) => e instanceof SetupError && /has no scripts\/ui-kit\.mjs - deploy: true needs the addon from its release 1\.153\.0 on/.test(e.message));
+}));
 
-test('migrateReport: a report becomes a z2ui5_cl_cgui_report class with selection_screen and start_of_selection', { skip: noConverter }, async () => {
+test('deployFiles: the class, src/01, src/00 of ui-toolkit and the listed objects - every file of each object, test includes left out', inTemp((base) => {
+  const { gui, kit } = fakeCheckouts(base);
+  const box = path.join(base, 'box');
+  const gate = (n) => {
+    if (!/^[zy]/.test(n)) throw new Error(`invalid class name '${n}'`);
+    return n;
+  };
+  const { support } = deployFiles({ files: { 'zcl_x.clas.abap': 'X', 'zcl_x.clas.xml': 'Y' }, dir: box, cloudGui: gui, uiKit: kit, objects: KIT_OBJECTS, classNameOf: gate });
+  assert.deepEqual(fs.readdirSync(box).sort(), [
+    'z2ui5_cl_cgui_report.clas.abap', 'z2ui5_cl_cgui_report.clas.xml',
+    // the listed class with its include and sidecar - not its neighbour of a longer name, not the class the list leaves out
+    'z2ui5_cl_utk_pop_select.clas.abap', 'z2ui5_cl_utk_pop_select.clas.locals_imp.abap', 'z2ui5_cl_utk_pop_select.clas.xml',
+    // src/00 whole, the package below it too - and no file that is no object
+    'z2ui5_cl_utk_util_context.clas.abap', 'z2ui5_if_utk_ajs.intf.abap',
+    'z2ui5_if_utk_var_source.intf.abap', 'z2ui5_if_utk_var_source.intf.xml', 'z2ui5_utk1.tabl.xml',
+    'zcl_x.clas.abap', 'zcl_x.clas.xml',
+  ]);
+  assert.ok(support.includes('z2ui5_utk1'), 'the table of the variant and layout stores goes along');
+  assert.ok(support.includes('z2ui5_cl_cgui_report'));
+  assert.throws(() => deployFiles({ files: { 'bad.clas.abap': '' }, dir: box, cloudGui: gui, uiKit: kit, objects: KIT_OBJECTS, classNameOf: gate }), /invalid class name/);
+  // a refused name refuses the deploy before any file is written
+  const fresh = path.join(base, 'fresh');
+  assert.throws(() => deployFiles({ files: { '#abc#cl_x.clas.abap': '' }, dir: fresh, cloudGui: gui, uiKit: kit, objects: KIT_OBJECTS, classNameOf: gate }), /invalid class name/);
+  assert.equal(fs.existsSync(fresh), false, 'the support classes were copied in before the class name was refused');
+  // and so does an object the list names and the ui-toolkit checkout does not have (another commit than the pin)
+  assert.throws(() => deployFiles({ files: { 'zcl_x.clas.abap': 'X' }, dir: fresh, cloudGui: gui, uiKit: kit, objects: [...KIT_OBJECTS, '01/z2ui5_cl_utk_pop_new.clas'], classNameOf: gate }),
+    /the ui-toolkit checkout at .* has no src\/01\/z2ui5_cl_utk_pop_new\.clas - the abap-cloud-gui checkout lists it \(scripts\/ui-kit\.mjs\); check ui-toolkit out at the commit the addon pins/);
+  assert.equal(fs.existsSync(fresh), false);
+}));
+
+/* What is pinned of the generated class is what the rest of this file and
+ * the deploy test rely on - a class of the report runtime with the selection
+ * screen and the list - not the converter's choice of base class or the
+ * shape of its WRITE chain: those are the converter's to change (it wrote
+ * `INHERITING FROM z2ui5_cl_cgui_report` and `list( )->new_line(` once, and
+ * z2ui5_cl_cgui_classic with `new_line( )->write(` since), and its own
+ * tests pin them. */
+test('migrateReport: a report becomes a class of the report runtime with selection_screen and start_of_selection', { skip: noConverter }, async () => {
   const r = await migrateReport({ source: read('zmcp_r2c_hello.prog.abap'), textsXml: read('zmcp_r2c_hello.prog.xml') });
   assert.equal(r.ok, true);
   assert.equal(r.className, 'zcl_mcp_r2c_hello');
   assert.equal(r.program, 'zmcp_r2c_hello');
   assert.deepEqual(Object.keys(r.files).sort(), ['zcl_mcp_r2c_hello.clas.abap', 'zcl_mcp_r2c_hello.clas.xml']);
   const abap = r.files['zcl_mcp_r2c_hello.clas.abap'];
-  assert.match(abap, /CLASS zcl_mcp_r2c_hello DEFINITION PUBLIC\n {2}INHERITING FROM z2ui5_cl_cgui_report/);
+  assert.match(abap, /CLASS zcl_mcp_r2c_hello DEFINITION PUBLIC\n {2}INHERITING FROM z2ui5_cl_cgui_\w+/);
   assert.match(abap, /METHOD selection_screen\.[\s\S]*screen->parameter\( val {8}= p_name\n {23}text {7}= `Your name`\n {23}obligatory = abap_true/);
-  assert.match(abap, /METHOD start_of_selection\.[\s\S]*list\( \)->new_line\(/);
+  assert.match(abap, /METHOD start_of_selection\.[\s\S]*new_line\([\s\S]*'Hello'[\s\S]*p_name[\s\S]*DO p_times TIMES\./);
   assert.match(abap, /set_title\( `Hello from migrate_report` \)\./, 'the title of the text pool');
   assert.match(r.report, /^# report2(cloud|UI5): ZMCP_R2C_HELLO/);
   assert.deepEqual(r.refusals, []);
@@ -309,7 +395,7 @@ function reachable() {
   return null;
 }
 
-const deploySkip = noConverter || (!resolvePopups(cloudGui) && 'no popups checkout (POPUPS_HOME, .deps/popups or build/popups of abap-cloud-gui, ../popups)') || reachable() || false;
+const deploySkip = noConverter || (!resolveUiKit(cloudGui) && 'no ui-toolkit checkout (UI_KIT_HOME, .deps/ui-kit of abap-cloud-gui, ../ui-toolkit beside it)') || reachable() || false;
 
 test('migrate_report deploy: true - the class runs on @abap2ui5/node-runtime and answers its selection screen', { skip: deploySkip, timeout: 15 * 60_000 }, async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-migrate-it-'));
@@ -330,11 +416,15 @@ test('migrate_report deploy: true - the class runs on @abap2ui5/node-runtime and
     const a = JSON.parse(r.content[0].text);
     assert.equal(a.deploy.ok, true, JSON.stringify(a.deploy, null, 2).slice(0, 4000));
     assert.ok(a.deploy.stages.deploy.with.includes('z2ui5_cl_cgui_report'));
+    // what the runtime takes from ui-toolkit came along: a utility of src/00, a listed popup, the stores' table
+    for (const o of ['z2ui5_cl_utk_util_context', 'z2ui5_cl_utk_pop_select', 'z2ui5_utk1']) assert.ok(a.deploy.stages.deploy.with.includes(o), `${o} was deployed`);
+    assert.equal(a.deploy.stages.deploy.uiKit, resolveUiKit(cloudGui));
     assert.equal(a.deploy.stages.build.built, true);
     const snap = a.deploy.stages.start;
     assert.equal(snap.app, 'ZCL_MCP_R2C_HELLO');
     assert.equal(snap.title, 'Hello from migrate_report');
-    assert.deepEqual(snap.fields.map((f) => `${f.name}:${f.label}${f.required ? '*' : ''}`), ['P_NAME:Your name*', 'P_TIMES:Lines']);
+    // the selection screen's own fields - the runtime adds its command field beside them
+    assert.deepEqual(snap.fields.filter((f) => /^P_/.test(f.name)).map((f) => `${f.name}:${f.label}${f.required ? '*' : ''}`), ['P_NAME:Your name*', 'P_TIMES:Lines']);
     assert.ok(snap.actions.some((x) => x.event === 'CGUI_EXECUTE'));
     // and it runs: Execute through app_act
     const done = JSON.parse((await srv.call('app_act', { session: snap.session, values: { P_NAME: 'MCP' }, event: 'CGUI_EXECUTE' })).content[0].text);

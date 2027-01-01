@@ -254,7 +254,7 @@ test('the knowledge tools never answer with a checkout file that is a link out o
 });
 
 /* migrate_report { deploy: true } copies src/01 of the abap-cloud-gui
- * checkout and the popups into the sandbox: a file there that is a link out
+ * checkout and of ui-toolkit into the sandbox: a file there that is a link out
  * of its checkout is not copied (read_app would serve its target back). */
 test('deployFiles skips a support file that is a link out of its checkout', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-sec-'));
@@ -263,11 +263,25 @@ test('deployFiles skips a support file that is a link out of its checkout', () =
     w('secret.txt', 'TOP-SECRET');
     w('cgui/src/01/z2ui5_cl_cgui_report.clas.abap', 'CLASS z2ui5_cl_cgui_report DEFINITION. ENDCLASS.');
     fs.symlinkSync(path.join(base, 'secret.txt'), path.join(base, 'cgui', 'src', '01', 'z2ui5_cl_cgui_leak.clas.abap'));
-    w('popups/src/00/z2ui5_cl_pop_x.clas.abap', 'CLASS z2ui5_cl_pop_x DEFINITION. ENDCLASS.');
+    w('kit/src/00/z2ui5_cl_utk_x.clas.abap', 'CLASS z2ui5_cl_utk_x DEFINITION. ENDCLASS.');
+    w('kit/src/01/z2ui5_cl_utk_pop_x.clas.abap', 'CLASS z2ui5_cl_utk_pop_x DEFINITION. ENDCLASS.');
+    // in ui-toolkit too: a link in src/00, and one among the files of a listed object
+    fs.symlinkSync(path.join(base, 'secret.txt'), path.join(base, 'kit', 'src', '00', 'z2ui5_cl_utk_leak.clas.abap'));
+    fs.symlinkSync(path.join(base, 'secret.txt'), path.join(base, 'kit', 'src', '01', 'z2ui5_cl_utk_pop_x.clas.locals_imp.abap'));
     const box = path.join(base, 'box');
-    const res = deployFiles({ files: { 'zcl_k.clas.abap': 'x' }, dir: box, cloudGui: path.join(base, 'cgui'), popups: path.join(base, 'popups'), classNameOf: (n) => n });
-    assert.deepEqual(fs.readdirSync(box).sort(), ['z2ui5_cl_cgui_report.clas.abap', 'z2ui5_cl_pop_x.clas.abap', 'zcl_k.clas.abap']);
-    assert.ok(!res.support.includes('z2ui5_cl_cgui_leak'));
+    const res = deployFiles({
+      files: { 'zcl_k.clas.abap': 'x' }, dir: box, cloudGui: path.join(base, 'cgui'), uiKit: path.join(base, 'kit'), objects: ['01/z2ui5_cl_utk_pop_x.clas'], classNameOf: (n) => n,
+    });
+    assert.deepEqual(fs.readdirSync(box).sort(), ['z2ui5_cl_cgui_report.clas.abap', 'z2ui5_cl_utk_pop_x.clas.abap', 'z2ui5_cl_utk_x.clas.abap', 'zcl_k.clas.abap']);
+    for (const leak of ['z2ui5_cl_cgui_leak', 'z2ui5_cl_utk_leak']) assert.ok(!res.support.includes(leak), leak);
+    for (const f of fs.readdirSync(box)) assert.ok(!fs.readFileSync(path.join(box, f), 'utf8').includes('TOP-SECRET'), f);
+    // and a listed object that is a link out of the checkout altogether is an object the checkout does not have
+    fs.mkdirSync(path.join(base, 'elsewhere'));
+    fs.writeFileSync(path.join(base, 'elsewhere', 'z2ui5_cl_utk_out.clas.abap'), 'TOP-SECRET');
+    fs.symlinkSync(path.join(base, 'elsewhere'), path.join(base, 'kit', 'src', '09'));
+    assert.throws(() => deployFiles({
+      files: { 'zcl_k.clas.abap': 'x' }, dir: path.join(base, 'box2'), cloudGui: path.join(base, 'cgui'), uiKit: path.join(base, 'kit'), objects: ['09/z2ui5_cl_utk_out.clas'], classNameOf: (n) => n,
+    }), /has no src\/09\/z2ui5_cl_utk_out\.clas/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

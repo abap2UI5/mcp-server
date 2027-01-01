@@ -160,9 +160,22 @@ changes upstream, this repo must change in the same breath:
   `src/01/z2ui5_cl_cgui_report.clas.abap` (the probe in
   `lib/repo-dirs.json`), not by the converter's path. The converter turns the
   user interface of a report only and copies its logic: `migrate_report`
-  answers no release list of tables and APIs any more. With `deploy: true` also the layout `src/01` and the popup set of
-  the addon's `unit.yaml` (`POPUP_FILES`). A renamed export or a moved file
+  answers no release list of tables and APIs any more. With `deploy: true` also the layout `src/01`,
+  **`scripts/ui-kit.mjs`** with its export **`UI_KIT_OBJECTS`** (entries
+  `<folder>/<name>.<clas|intf|tabl|dtel>` below ui-toolkit's `src/`, read by
+  `uiKitOf` - the list is the addon's, this server keeps no copy: the copy it
+  kept of the popups addon's files went stale unnoticed when the runtime
+  moved to ui-toolkit) and **`.github/deps.json`** (the key
+  `abap2UI5-addons/ui-toolkit` with the pinned `sha`, compared with the
+  checkout's commit for `uiKitWarning`). A renamed export or a moved file
   over there is a broken `migrate_report` here, said by path.
+- abap2UI5-addons/ui-toolkit ("ui-kit" in the addon's words): **`src/00`**
+  whole, subfolders included, and the objects of `UI_KIT_OBJECTS` under
+  `src/<folder>/` - copied by `deployFiles` for `migrate_report { deploy:
+  true }`. The checkout is recognized by
+  `src/00/z2ui5_cl_utk_util_context.clas.abap` (`UI_KIT_PROBE`). It is not
+  mirrored and not fetched: `UI_KIT_HOME`, `.deps/ui-kit` of the addon, or
+  `../ui-toolkit` beside it.
 - abap2UI5-addons/abap2ui5-addons.github.io: **`src/data/catalog.ts`** and
   **`src/data/addons/<repo>.json`** - the catalogue `addons` reads.
   catalog.ts is TypeScript read as TEXT (`parseCatalog` in

@@ -7,7 +7,8 @@
  * a developer's machine and wrong in a CI job that exists to run it. The
  * `browser` job already failed on any skip; the `smoke` job did not, and the
  * migrate_report tests skipped there for months ("no abap-cloud-gui
- * checkout") while the addon they run against moved on. A skip is only
+ * checkout") while the addon they run against moved on - until their deploy
+ * half no longer built. The smoke job clones that addon now. A skip is only
  * acceptable in CI when somebody wrote down which one and why.
  *
  *   node scripts/check-skips.mjs <file.tap> [--allow <id> ...]
@@ -36,11 +37,6 @@ export const KNOWN = {
   'built-backend': {
     pattern: /no built framework backend next to this checkout/,
     why: 'a full framework build is tens of minutes; the npm backend is what test/npm-integration.test.mjs covers',
-  },
-  'abap-cloud-gui': {
-    pattern: /abap-cloud-gui|no popups checkout/,
-    why: 'NOT COVERED ANYWHERE: the migrate_report tests need an abap-cloud-gui checkout with npm ci, and they fail against its '
-      + 'current main (it moved from the popups addon to ui-toolkit) - drop this id when migrate_report follows',
   },
 };
 

@@ -69,7 +69,7 @@ const ENV_PATTERNS = [
   // the timeouts are read through a helper by name (timeoutOf('A2UI5_MCP_...'))
   /\b(A2UI5_MCP_[A-Z0-9_]+)\b/g,
   // an injectable environment (`env = process.env` as a parameter, for the
-  // tests): resolvePopups reads POPUPS_HOME that way, and the two patterns
+  // tests): resolveUiKit reads UI_KIT_HOME that way, and the two patterns
   // above never saw it
   /\benv\.([A-Z][A-Z0-9_]*)/g,
   /\benv\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\]/g,

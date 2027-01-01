@@ -31,7 +31,7 @@ than its description - a line under "What the table does not say".
 | `DOCS_HOME` | abap2UI5/docs checkout that docs_search reads. Default: ../docs, else the GitHub mirror. |
 | `ADDONS_HOME` | abap2UI5-addons/abap2ui5-addons.github.io checkout whose catalogue the addons tool reads. Default: ../abap2ui5-addons.github.io, else the GitHub mirror. |
 | `ABAP_CLOUD_GUI_HOME` | abap2UI5-addons/abap-cloud-gui checkout (with npm ci done) whose report2UI5 converter migrate_report runs. Default: ../abap-cloud-gui; no mirror. |
-| `POPUPS_HOME` | abap2UI5-addons/popups checkout whose popups migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/popups of the abap-cloud-gui checkout, ../popups beside it, then its build/popups. |
+| `UI_KIT_HOME` | abap2UI5-addons/ui-toolkit checkout whose utilities, popups and stores migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/ui-kit of the abap-cloud-gui checkout, then ../ui-toolkit beside it. |
 | `OPENUI5_SRC` | OpenUI5 source checkout scope_of reads the JSDoc from (via samples-controls). Default: ../fork-openui5 next to samples-controls. |
 | `A2UI5_MCP_WORKSPACE` | Where the npm backend installs, the dev sandbox lives and a framework clone lands. Default: ~/.abap2ui5-mcp. |
 | `A2UI5_MCP_BACKEND` | Which backend runs the apps: npm (the @abap2ui5/node-runtime package, even beside a checkout) or clone (clone the framework). Default: decided per call. Values: `npm`, `clone`. |
@@ -98,9 +98,10 @@ rest; this is the index into them.
   checkout, not to this one) is where samples-controls' `scripts/scope-of.mjs`
   reads the OpenUI5 JSDoc from, so `scope_of` needs it as much as it needs the
   corpus.
-- `ABAP_CLOUD_GUI_HOME` and `POPUPS_HOME` are `migrate_report`'s alone
-  (`lib/migrate.mjs`): the converter, and the popup classes its `deploy: true`
-  brings into the build.
+- `ABAP_CLOUD_GUI_HOME` and `UI_KIT_HOME` are `migrate_report`'s alone
+  (`lib/migrate.mjs`): the converter, and the ui-toolkit checkout its
+  `deploy: true` brings into the build. `UI_KIT_HOME` is abap-cloud-gui's own
+  variable for the same checkout, hence the name without a prefix.
 
 **The backend.**
 

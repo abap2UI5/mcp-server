@@ -255,7 +255,7 @@ fix it.
 | `verify_app` | The whole loop in one call — validate, deploy, build, unit, boot — stopping at the first stage that fails | what the stages need |
 | `verify_project` | The same loop for a FOLDER — deploy_folder, the lint with the project's own `abaplint.jsonc`, build, the unit tests of every class with a test include, the boot of its app (`ui5` and `a11y` as run_app takes them) — stopping at the first stage that fails | what the stages need |
 | `build_static` | A project folder as a **static site** (GitHub Pages): the framework and its classes transpiled, bundled for the browser, the whole backend running in the visitor's tab, starting the app you name. `self_contained` puts UI5 beside the page, for a host that loads from nowhere but itself (a page under a content security policy that names no CDN, such as a Claude artifact; an intranet), its UI5 cached between builds; `changes` names the files that differ from the build before | the npm backend (installed on first use), esbuild (installed on first use); `self_contained`: Chromium and the UI5 CDN at build time |
-| `migrate_report` | Convert the **user interface of a classic ABAP report** into an abap-cloud-gui app class (report2UI5, the logic copied as it is): the class files, the migration report (TODOs, what was not carried over), the refusals with `file:row:col`; `deploy: true` builds it here and answers its selection screen's agent snapshot | abap-cloud-gui (with `npm ci`); `deploy` also the popups and a build |
+| `migrate_report` | Convert the **user interface of a classic ABAP report** into an abap-cloud-gui app class (report2UI5, the logic copied as it is): the class files, the migration report (TODOs, what was not carried over), the refusals with `file:row:col`; `deploy: true` builds it here and answers its selection screen's agent snapshot | abap-cloud-gui (with `npm ci`); `deploy` also ui-toolkit and a build |
 | `backend` | `status` / `start` / `stop` / `restart` of the local express backend | a build (start/restart; status and stop always work) |
 | `remove_app` | Delete a dev app from the sandbox, or list the deployed ones | the sandbox (as deploy_app) |
 | `playground_link` | An app as a **link the person opens**: the browser playground runs the class in their browser tab, source beside it - the link carries the source itself (deflated into the URL fragment), nothing is built or uploaded here. From `file`, a folder (`path`) or `abap_source`; `view` editor, app or full | nothing |
@@ -459,10 +459,13 @@ cd abap-cloud-gui && npm ci
 
 With `deploy: true` the class is also written into the dev sandbox together
 with the addon's runtime (`src/01`, its database tables included - the
-backend creates a deployed table at boot) and the popups it calls (a checkout of
-[popups](https://github.com/abap2UI5-addons/popups) at `POPUPS_HOME`, else
-the addon's `.deps/popups`, `../popups` beside it or the addon's
-`build/popups`, in that order), the backend is
+backend creates a deployed table at boot) and what that runtime takes from
+[ui-toolkit](https://github.com/abap2UI5-addons/ui-toolkit) - its utilities,
+and the popups and stores the addon's `scripts/ui-kit.mjs` lists (a checkout
+at `UI_KIT_HOME`, else the addon's `.deps/ui-kit`, where its own scripts
+fetch it, or `../ui-toolkit` beside it, in that order; it has to be at the
+commit the addon pins in `.github/deps.json`, and the answer says when it is
+not). This needs the addon from its release 1.153.0 on. The backend is
 built, and the answer carries `app_start`'s snapshot of the selection screen —
 `app_act` with `CGUI_EXECUTE` runs the report. The database tables a report
 reads are not in the local backend: the screen runs, a run that reads them

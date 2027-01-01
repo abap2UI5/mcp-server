@@ -266,4 +266,4 @@ RAW files, not the site's published `addons.json` projection: the mirror
 fetches committed files of a repository, and a built page is not one. What it
 cannot do is make an addon available in the local sandbox - the description
 says so, and `migrate_report { deploy: true }` stays the one place that
-brings addon classes (the popups) into a build.
+brings addon classes (abap-cloud-gui and ui-toolkit) into a build.

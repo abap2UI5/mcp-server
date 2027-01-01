@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **`migrate_report { deploy: true }` works with the current abap-cloud-gui again.**
+  The addon's runtime takes its utilities, popups and stores from
+  [ui-toolkit](https://github.com/abap2UI5-addons/ui-toolkit) since its release
+  1.153.0; this server still copied a list of files of the popups addon into the
+  sandbox, and the build stopped on a popup class. The deploy now reads the
+  addon's own list (`UI_KIT_OBJECTS` in its `scripts/ui-kit.mjs`) and copies
+  those objects and ui-toolkit's `src/00` from a ui-toolkit checkout:
+  `UI_KIT_HOME`, else `.deps/ui-kit` of the addon (where its own scripts fetch
+  it), else `../ui-toolkit` beside it. The answer names that checkout, and says
+  (`uiKitWarning`) when it is not at the commit the addon pins. **`POPUPS_HOME`
+  is no longer read** - `UI_KIT_HOME` takes its place - and a checkout of the
+  addon from before 1.153.0 converts as before but is refused for `deploy`,
+  with that sentence. The `smoke` job clones abap-cloud-gui now, so these tests
+  run in CI instead of skipping themselves.
+
 - **`A2UI5_MCP_TOOLS`: a shorter tool list.** Every client sends the whole list
   with every request - about 32,000 characters. The variable narrows it to the
   groups a setup uses (`knowledge`, `project`, `view`, `deploy`, `backend`,
@@ -31,9 +46,7 @@
   schedule. `test` runs on Node 22 and 24, a `windows` job runs the suite on
   Windows (informational until it has been green once), `lint` runs ESLint
   (`npm run lint`), and `scripts/check-skips.mjs` fails `smoke` and `browser`
-  on a test that skipped itself for a reason the job does not allow - the
-  `migrate_report` tests, which need an abap-cloud-gui checkout no job clones,
-  are now named there as not covered instead of skipping unread.
+  on a test that skipped itself for a reason the job does not allow.
 
 - **`AGENTS.md` is a core of 15 KB, and the rest is one page per subsystem**
   under `docs/agents/`. It was one file of 144 KB that every agent working on

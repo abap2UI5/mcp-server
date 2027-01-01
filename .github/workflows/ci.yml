@@ -47,9 +47,7 @@
 #
 # What no job covers, said rather than assumed: run_app and the render half of
 # validate_view against a real UI5 (the CDN, or a corpus' @openui5 packages) -
-# the screenshot loop is verified by hand - and migrate_report, whose tests
-# need an abap-cloud-gui checkout (the `abap-cloud-gui` entry of
-# scripts/check-skips.mjs says why it is not cloned here yet).
+# the screenshot loop is verified by hand.
 name: ci
 
 on:
@@ -137,7 +135,7 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,6 +169,21 @@ jobs:
       # the documentation site's sources - docs_search reads them, and its
       # smoke assertions only run when the checkout is there
       - run: git clone --depth 1 https://github.com/abap2UI5/docs
+      # abap-cloud-gui: migrate_report runs its converter (report2UI5, which
+      # parses with the checkout's own @abaplint/core - hence npm ci there)
+      # and, with deploy: true, builds its runtime with what that takes from
+      # ui-toolkit. No job cloned it, the tests skipped themselves, and the
+      # deploy half stopped building when the addon moved from the popups
+      # addon to ui-toolkit - noticed months later, by hand. ui-toolkit is
+      # fetched by the addon's own script, into .deps/ui-kit at the commit
+      # its .github/deps.json pins: the checkout lib/migrate.mjs looks for
+      # first, and the one the addon's own CI builds with.
+      - run: git clone --depth 1 https://github.com/abap2UI5-addons/abap-cloud-gui
+      - name: abap-cloud-gui - its dependencies, and ui-toolkit at its pin
+        working-directory: abap-cloud-gui
+        run: |
+          npm ci --ignore-scripts
+          node -e "import('./scripts/ui-kit.mjs').then((m) => console.log(m.uiKitDir()))"
       - run: npm ci
         working-directory: mcp-server
       # spec to the log, TAP to a file: the skip gate below reads the file
@@ -188,7 +201,7 @@ jobs:
       - name: No test skipped for a reason this job does not allow
         if: always()
         working-directory: mcp-server
-        run: node scripts/check-skips.mjs /tmp/smoke.tap --allow chromium protocol built-backend abap-cloud-gui
+        run: node scripts/check-skips.mjs /tmp/smoke.tap --allow chromium protocol built-backend
 
   browser:
     runs-on: ubuntu-latest
