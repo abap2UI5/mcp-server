@@ -67,6 +67,7 @@ import { SYSTEM_TOOLS, SYSTEM_WRITE_TOOLS } from './lib/system-tools.mjs';
 import { writeConfig } from './lib/system-write.mjs';
 import { toolError, hydrateRepos } from './lib/handler-helpers.mjs';
 import { handle } from './lib/handlers.mjs';
+import { TOOLSET_ENV, parseToolsets, selectTools, switchedOffMessage } from './lib/toolsets.mjs';
 import { createSystemHandler } from './lib/handlers-system.mjs';
 
 /* The SYSTEM MODE (lib/system.mjs): with A2UI5_MCP_SYSTEM_URL set, this
@@ -80,11 +81,16 @@ const SYSTEM = systemConfig(process.env);
  * mode: without A2UI5_MCP_SYSTEM_WRITE=1 its tools are not listed, and a
  * call by name is refused before anything is sent. */
 const SYSTEM_WRITE = writeConfig(process.env);
+/* A2UI5_MCP_TOOLS (lib/toolsets.mjs): the sandbox surface narrowed to the
+ * tool groups a setup uses - every client that loads no tool on demand pays
+ * for the whole list in every turn. Unset is every tool. Not read in the
+ * system mode, whose surface is a handful of tools already. */
+const TOOLSET = SYSTEM ? { set: false } : parseToolsets(process.env[TOOLSET_ENV]);
 /* Each surface with its annotations (lib/annotations.mjs): what a client reads
  * to decide whether a call needs the user's approval. */
 const ACTIVE_TOOLS = SYSTEM
   ? annotate(SYSTEM_WRITE.enabled ? [...SYSTEM_TOOLS, ...SYSTEM_WRITE_TOOLS] : SYSTEM_TOOLS, SYSTEM_TOOL_ANNOTATIONS)
-  : annotate(TOOLS, TOOL_ANNOTATIONS);
+  : annotate(selectTools(TOOLS, TOOLSET), TOOL_ANNOTATIONS);
 
 /* The system mode's handler (lib/handlers-system.mjs), made once for the
  * configuration read above; the sandbox's is handle (lib/handlers.mjs). */
@@ -103,7 +109,7 @@ const server = new Server(
    * agent's system prompt (lib/instructions.mjs says why and what). */
   {
     capabilities: { tools: {}, resources: {}, prompts: {}, logging: {}, completions: {} },
-    instructions: serverInstructions({ system: Boolean(SYSTEM) }),
+    instructions: serverInstructions({ system: Boolean(SYSTEM), narrowed: TOOLSET.set }),
   },
 );
 
@@ -193,7 +199,11 @@ async function dispatchToolCall(req, extra) {
 }
 async function callTool(req, extra) {
   try {
-    checkStringArgs(ACTIVE_TOOLS.find((t) => t.name === req.params.name), req.params.arguments || {});
+    const tool = ACTIVE_TOOLS.find((t) => t.name === req.params.name);
+    /* a tool A2UI5_MCP_TOOLS took off the list: refused by name with the way
+     * back, never run - the list a client shows the user is what it can call */
+    if (!tool && TOOLSET.set && TOOLS.some((t) => t.name === req.params.name)) return toolError(switchedOffMessage(req.params.name, TOOLSET));
+    checkStringArgs(tool, req.params.arguments || {});
     if (SYSTEM) return await handleSystem(req.params.name, req.params.arguments || {}, { signal: extra && extra.signal });
     await hydrateRepos(REMOTE_TOOLS[req.params.name]);
     /* `file` instead of the source (lib/source-file.mjs): read here, once, so
@@ -306,3 +316,7 @@ if (SYSTEM) {
     + (SYSTEM.problems.length ? ` - misconfigured: ${SYSTEM.problems.join('; ')}` : ''));
 } else diagnostic('info', `abap2ui5 MCP server ready (samples-controls: ${resolveSamplesControls({ local: true })}, backend built: ${backendBuilt()}, `
   + `GitHub mirror for missing checkouts: ${Object.keys(RESOLVERS).some((k) => !resolveKey(k, { local: true })) ? 'on demand' : 'not needed'})`);
+if (TOOLSET.set) {
+  diagnostic(TOOLSET.problems.length ? 'warning' : 'info', `abap2ui5 MCP server: ${TOOLSET_ENV}=${TOOLSET.value} lists ${ACTIVE_TOOLS.length} of ${TOOLS.length} tools`
+    + (TOOLSET.problems.length ? ` - ${TOOLSET.problems.join('; ')}` : ''));
+}

@@ -127,6 +127,12 @@
           "isRequired": false
         },
         {
+          "name": "A2UI5_MCP_TOOLS",
+          "description": "Narrows the tool list to the groups a setup uses, to save the tokens every turn pays for it: a comma-separated list of groups (knowledge, project, deploy, view, backend, run, app, verify) and/or tool names. Unset (default): every tool. setup_status and tool_help are always listed; setup_status says what is switched off.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "A2UI5_MCP_APP_FORMAT",
           "description": "The default answer format of the app tools: snapshot (default) or adaptive-card (the snapshot plus an Adaptive Card 1.5 as an embedded resource, for card-rendering hosts).",
           "format": "string",
