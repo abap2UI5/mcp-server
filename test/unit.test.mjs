@@ -2147,6 +2147,7 @@ test('validate_view falls back to the property gate when the render gate cannot 
   assert.deepEqual(calls, ['render', 'properties']);
   assert.deepEqual(res.result.findings, [{ type: 'unknown-icon' }], 'the property findings survive');
   assert.equal(res.renderSkipped, 'browserType.launch: Target page, context or browser has been closed');
+  // eslint-disable-next-line no-control-regex
   assert.ok(!/\u001b/.test(res.renderSkipped), 'no terminal colour codes');
   assert.match(renderSkippedNote(res.renderSkipped), /property findings only/);
   assert.ok(renderFailureReason(new Error('y'.repeat(1000))).length <= 300);
@@ -2435,7 +2436,7 @@ test('headingText is the heading regex: same lines, same text', () => {
     }
     const page = `${s}\n${toks[rnd(toks.length)]}\n# t`;
     // slicePage hands the title to plain(): links, * and ` dropped, blanks folded
-    const old = (page.match(/^#\s+(.+?)\s*$/m) || [, ''])[1].trim().replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+    const old = (page.match(/^#\s+(.+?)\s*$/m) || [null, ''])[1].trim().replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
     assert.equal(slicePage(page).title, old, JSON.stringify(page));
   }
 });

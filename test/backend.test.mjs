@@ -117,10 +117,6 @@ const until = async (cond, what, ms = 5000) => {
 const portFree = () => until(async () => !(await portOpen()), 'the port being freed');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const bootedPids = () => fs.readFileSync(marker, 'utf8').split('\n').filter(Boolean).map(Number);
-const exited = async (pid) => {
-  await until(() => !alive(pid), `pid ${pid} exiting`);
-  await sleep(50); // its exit event in this process lands a moment after the process is gone
-};
 
 test('two concurrent starts spawn one backend, not two on one port', async () => {
   fs.writeFileSync(marker, '');

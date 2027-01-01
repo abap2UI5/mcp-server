@@ -13,8 +13,9 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "check": "npm run check:server-json && npm test",
+    "check": "npm run check:server-json && npm run lint && npm test",
     "check:server-json": "node scripts/check-server-json.mjs",
+    "lint": "eslint .",
     "test": "node --test \"test/*.test.mjs\"",
     "version": "node scripts/check-server-json.mjs --sync && git add server.json smithery.yaml"
   },
@@ -39,6 +40,11 @@
     "@abap2ui5/linter-render": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   },
   "engines": {
     "node": ">=22"

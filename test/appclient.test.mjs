@@ -988,7 +988,7 @@ test('sap-contextid: kept from the last response that carried it, sent with ever
   let s = await c.start('z_t');
   s = await c.act(s.session, { event: 'CHECK' });
   s = await c.act(s.session, { event: 'CHECK' });
-  s = await c.act(s.session, { event: 'CHECK' });
+  await c.act(s.session, { event: 'CHECK' });
   assert.deepEqual(be.posts.map((p) => p.headers['sap-contextid']), [undefined, 'SID:ANON:1', 'SID:ANON:1', 'SID:ANON:2'],
     'none before one was handed out, the first kept through a response without it, the newer one (any header case) after');
   assert.ok(be.posts.every((p) => p.headers['sap-contextid-accept'] === 'header'), 'every POST asks for the id in a header');

@@ -1,11 +1,11 @@
 # Monthly dependency updates, opened as pull requests so `npm test` decides
 # whether they are safe.
 #
-# The one runtime dependency is @modelcontextprotocol/sdk, and it is the one
-# worth watching: the tool names and result shapes this server returns are a
-# contract with every agent setup, so an SDK bump is reviewed rather than
-# taken. The sibling repositories are checkouts, not packages - nothing here
-# can bump those.
+# Two runtime dependencies: @modelcontextprotocol/sdk and playwright. The SDK
+# is the one worth watching: the tool names and result shapes this server
+# returns are a contract with every agent setup, so an SDK bump is reviewed
+# rather than taken. The sibling repositories are checkouts, not packages -
+# nothing here can bump those.
 version: 2
 
 updates:

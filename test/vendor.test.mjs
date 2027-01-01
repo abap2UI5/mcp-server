@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MODULES, DATA, SOURCE_RECORD, VENDOR_DIR, REPO, sha256, moduleHeader, build, committedFiles, drift } from '../scripts/vendor-adaptive-cards.mjs';
+import { MODULES, DATA, SOURCE_RECORD, REPO, sha256, moduleHeader, build, committedFiles, drift } from '../scripts/vendor-adaptive-cards.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RECORD = JSON.parse(fs.readFileSync(path.join(ROOT, SOURCE_RECORD), 'utf8'));

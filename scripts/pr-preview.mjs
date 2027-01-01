@@ -47,10 +47,10 @@ export function parseArgs(argv) {
 
 /* The files a playground link of a class carries: the class and its includes beside it. */
 function linkFiles(classFile) {
-  const files = [{ name: path.basename(classFile).toLowerCase(), source: fs.readFileSync(classFile, 'utf8').replace(/^﻿/, '') }];
+  const files = [{ name: path.basename(classFile).toLowerCase(), source: fs.readFileSync(classFile, 'utf8').replace(/^\uFEFF/, '') }];
   for (const include of ['testclasses', 'locals_def', 'locals_imp']) {
     const at = classFile.replace(/\.clas\.abap$/i, `.clas.${include}.abap`);
-    if (fs.existsSync(at)) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^﻿/, '') });
+    if (fs.existsSync(at)) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
   }
   return files;
 }
