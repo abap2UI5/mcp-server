@@ -173,9 +173,14 @@ changes upstream, this repo must change in the same breath:
   whole, subfolders included, and the objects of `UI_KIT_OBJECTS` under
   `src/<folder>/` - copied by `deployFiles` for `migrate_report { deploy:
   true }`. The checkout is recognized by
-  `src/00/z2ui5_cl_utk_util_context.clas.abap` (`UI_KIT_PROBE`). It is not
-  mirrored and not fetched: `UI_KIT_HOME`, `.deps/ui-kit` of the addon, or
-  `../ui-toolkit` beside it.
+  `src/00/z2ui5_cl_utk_util_context.clas.abap` (`UI_KIT_PROBE`). A checkout
+  is taken where there is one (`UI_KIT_HOME`, `.deps/ui-kit` of the addon,
+  `../ui-toolkit` beside it); else `fetchUiKit` fetches it into
+  `<workspace>/ui-toolkit/<sha>` at the pinned commit - `ensureGitLibrary`,
+  the fetch of open-abap-core: by the exact sha, `rev-parse` verified, renamed
+  into place. By the pin only: a checkout of the addon that pins nothing gets
+  no fetch (a branch head would be a guess at what the addon is written
+  against), and neither does `A2UI5_MCP_OFFLINE` or a set `UI_KIT_HOME`.
 - abap2UI5-addons/abap2ui5-addons.github.io: **`src/data/catalog.ts`** and
   **`src/data/addons/<repo>.json`** - the catalogue `addons` reads.
   catalog.ts is TypeScript read as TEXT (`parseCatalog` in

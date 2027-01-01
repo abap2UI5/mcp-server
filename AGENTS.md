@@ -166,9 +166,7 @@ Chromium or the network skip themselves and say why. With `abap2UI5`,
 `samples-controls`, `linter`, `docs` and `app-template` cloned beside this
 repository they run; `A2UI5_MCP_NETWORK_TESTS=1` adds the three files that
 reach the npm registry. The `migrate_report` tests need
-`abap2UI5-addons/abap-cloud-gui` beside it too, with `npm ci` done there and
-ui-toolkit in its `.deps/ui-kit` (the `smoke` job in `ci.yml` shows the two
-commands). [testing.md](docs/agents/testing.md) has the map of the test files.
+`abap2UI5-addons/abap-cloud-gui` beside it too, with `npm ci` done there. [testing.md](docs/agents/testing.md) has the map of the test files.
 
 ## CI
 

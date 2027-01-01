@@ -32,7 +32,7 @@ reads it live like a checkout.
 | `APP_TEMPLATE_HOME` | `../app-template`, `../abap2UI5-app-template` | `template.json` and the files it lists — what `scaffold_app` serves and renames, and what `add_agent_setup` writes into an existing project by the `agentSetup` key (both are dead without this checkout or its mirror) |
 | `DOCS_HOME` | `../docs` | `docs/**/*.md` — the documentation site's sources, searched live by `docs_search` |
 | `ADDONS_HOME` | `../abap2ui5-addons.github.io` (also spelled `abap2UI5-addons.github.io`) | `src/data/catalog.ts` (the groups and which repository sits in which) and `src/data/addons/<repo>.json` (the facts of each) — the catalogue of abap2UI5-addons the `addons` tool reads; mirrored when absent |
-| `ABAP_CLOUD_GUI_HOME` | `../abap-cloud-gui` | `tools/report2ui5/lib/{convert,textpool,report}.mjs` (`tools/report2cloud/lib` in the addon's 1.0.0) — the report converter `migrate_report` imports in-process, with the checkout's own `node_modules` (`npm ci` there; LOCAL only, no mirror - `resolveCloudGui`, not in `RESOLVERS`); with `deploy: true` also its `src/01`, its `scripts/ui-kit.mjs` and `.github/deps.json`, and a ui-toolkit checkout (`UI_KIT_HOME`, else `.deps/ui-kit` of the checkout, else `../ui-toolkit` beside it - in that order, `resolveUiKit`) |
+| `ABAP_CLOUD_GUI_HOME` | `../abap-cloud-gui` | `tools/report2ui5/lib/{convert,textpool,report}.mjs` (`tools/report2cloud/lib` in the addon's 1.0.0) — the report converter `migrate_report` imports in-process, with the checkout's own `node_modules` (`npm ci` there; LOCAL only, no mirror - `resolveCloudGui`, not in `RESOLVERS`); with `deploy: true` also its `src/01`, its `scripts/ui-kit.mjs` and `.github/deps.json`, and a ui-toolkit checkout (`UI_KIT_HOME`, else `.deps/ui-kit` of the checkout, else `../ui-toolkit` beside it - in that order, `resolveUiKit`), else ui-toolkit fetched at the pinned commit |
 | `AI_VIEW_CHECK_HOME` | `../linter` (legacy aliases: `../abap2UI5-linter`, `../ai-view-check`) — which for an npm/npx install is ALSO where npm hoists the declared peer `@abap2ui5/linter` (`node_modules/@abap2ui5/{mcp-server,linter}`), then an INSTALLED one elsewhere: `<cwd>/node_modules/…` (app-template's devDependency), the server's own `node_modules/…`, then wherever Node's resolver finds the package from `lib/repos.mjs` (`viewCheckCandidates`, `nodeResolvedViewCheck`) | `validate_view` + `fix_view` + `screenshot_view`: dynamic import of the linter's package `exports` entries `.`, `./findings`, `./config`, `./rule-docs` (via `importViewCheck`) |
 
 One more checkout is read but not by this server: **`OPENUI5_SRC`** (default
@@ -130,7 +130,12 @@ agent) find these artifacts in a dirty sibling worktree, mcp-server caused them:
   layout stores, their table `z2ui5_utk1`) with all their files - some
   ninety objects, what the class needs to transpile and run; `remove_app`
   takes the classes out one by one (the tables' XML stays until deleted by
-  hand). The ui-toolkit checkout itself is only read.
+  hand). The ui-toolkit checkout itself is only read; with none, the server
+  fetches ui-toolkit at the addon's pin into `<workspace>/ui-toolkit/<sha>` -
+  into its own workspace, never into the addon checkout. Which of the two it
+  will be, or why neither, is decided by `uiKitPlan` without network or
+  running anything - `setup_status` reports it (`repos.cloudGui.deploy`) and
+  the deploy acts on it, so the report cannot promise what the tool refuses.
 - the PROJECT an agent passes to `add_agent_setup` (or the server's working
   directory, when that has a `.git`, `.abapgit.xml` or `package.json`) - not
   a sibling, but the one place outside a sandbox or workspace this server

@@ -190,7 +190,10 @@ Worth knowing before assessing a report:
   records (`git fetch --depth 1 <sha>`, the checkout's `rev-parse` verified
   before it is used) - never a branch, except for a release that records
   none, which gets the default branch's HEAD resolved to a sha and says
-  so. `build_static` installs its bundling tools the same way, once, into
+  so. **ui-toolkit**, which `migrate_report { deploy: true }` needs beside
+  an abap-cloud-gui checkout, is fetched the same way when no checkout of
+  it is there: at the one commit that checkout pins (`.github/deps.json`),
+  into the workspace, and not at all when it pins none. `build_static` installs its bundling tools the same way, once, into
   `~/.abap2ui5-mcp/static-tools`: esbuild and the browser stand-ins of
   Node's modules (`STATIC_TOOLS` in `lib/static-build.mjs`, exact versions,
   `--ignore-scripts` - esbuild takes its binary from its platform package),

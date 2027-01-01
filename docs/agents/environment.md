@@ -31,7 +31,7 @@ than its description - a line under "What the table does not say".
 | `DOCS_HOME` | abap2UI5/docs checkout that docs_search reads. Default: ../docs, else the GitHub mirror. |
 | `ADDONS_HOME` | abap2UI5-addons/abap2ui5-addons.github.io checkout whose catalogue the addons tool reads. Default: ../abap2ui5-addons.github.io, else the GitHub mirror. |
 | `ABAP_CLOUD_GUI_HOME` | abap2UI5-addons/abap-cloud-gui checkout (with npm ci done) whose report2UI5 converter migrate_report runs. Default: ../abap-cloud-gui; no mirror. |
-| `UI_KIT_HOME` | abap2UI5-addons/ui-toolkit checkout whose utilities, popups and stores migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/ui-kit of the abap-cloud-gui checkout, then ../ui-toolkit beside it. |
+| `UI_KIT_HOME` | abap2UI5-addons/ui-toolkit checkout whose utilities, popups and stores migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/ui-kit of the abap-cloud-gui checkout, then ../ui-toolkit beside it, else fetched at the commit the addon pins. |
 | `OPENUI5_SRC` | OpenUI5 source checkout scope_of reads the JSDoc from (via samples-controls). Default: ../fork-openui5 next to samples-controls. |
 | `A2UI5_MCP_WORKSPACE` | Where the npm backend installs, the dev sandbox lives and a framework clone lands. Default: ~/.abap2ui5-mcp. |
 | `A2UI5_MCP_BACKEND` | Which backend runs the apps: npm (the @abap2ui5/node-runtime package, even beside a checkout) or clone (clone the framework). Default: decided per call. Values: `npm`, `clone`. |
@@ -42,7 +42,7 @@ than its description - a line under "What the table does not say".
 | `A2UI5_MCP_REMOTE_REF` | Pins the read-only GitHub mirror per repository instead of reading the tip of main: <repository>=<ref>, comma-separated (abap2UI5=1.152.0,docs=4f2a9c1) - a tag, branch or commit. For a setup that needs the same answers next month. Unset (default): main. setup_status shows the pins and what in the variable named nothing. |
 | `A2UI5_MCP_TOOLS` | Narrows the tool list to the groups a setup uses, to save the tokens every turn pays for it: a comma-separated list of groups (knowledge, project, deploy, view, backend, run, app, verify) and/or tool names. Unset (default): every tool. setup_status and tool_help are always listed; setup_status says what is switched off. |
 | `A2UI5_MCP_APP_FORMAT` | The default answer format of the app tools: snapshot (default) or adaptive-card (the snapshot plus an Adaptive Card 1.5 as an embedded resource, for card-rendering hosts). |
-| `A2UI5_MCP_OFFLINE` | Set to 1 for no network: no UI5 CDN fallback, no GitHub mirror, no registry lookup. |
+| `A2UI5_MCP_OFFLINE` | Set to 1 for no network: no UI5 CDN fallback, no GitHub mirror, no registry lookup, no fetch of ui-toolkit. |
 | `A2UI5_MCP_REMOTE` | Set to 0 to switch off the read-only GitHub mirror used when no checkout is found. |
 | `A2UI5_MCP_REMOTE_DIR` | Cache directory of the GitHub mirror. Default: <tmp>/abap2ui5-mcp-remote. |
 | `A2UI5_MCP_REMOTE_TTL_MS` | How long a mirrored copy is used before it is refreshed, in milliseconds. Default: one day. |

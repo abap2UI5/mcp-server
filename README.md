@@ -465,7 +465,10 @@ and the popups and stores the addon's `scripts/ui-kit.mjs` lists (a checkout
 at `UI_KIT_HOME`, else the addon's `.deps/ui-kit`, where its own scripts
 fetch it, or `../ui-toolkit` beside it, in that order; it has to be at the
 commit the addon pins in `.github/deps.json`, and the answer says when it is
-not). This needs the addon from its release 1.153.0 on. The backend is
+not). With no checkout there the server fetches ui-toolkit itself, with git at
+exactly that commit, into its workspace - so cloning the addon is all the
+setup there is; `A2UI5_MCP_OFFLINE=1` fetches nothing and names where to put
+one. This needs the addon from its release 1.153.0 on. The backend is
 built, and the answer carries `app_start`'s snapshot of the selection screen —
 `app_act` with `CGUI_EXECUTE` runs the report. The database tables a report
 reads are not in the local backend: the screen runs, a run that reads them

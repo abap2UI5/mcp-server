@@ -2,13 +2,14 @@
 // the abap-cloud-gui checkout (lib/migrate.mjs). The pure halves run
 // everywhere; the conversion needs the checkout with `npm ci` done
 // (ABAP_CLOUD_GUI_HOME or ../abap-cloud-gui) and SKIPS itself without one, the
-// way the smoke test skips without samples-controls - CI has no such
-// checkout. The missing-checkout message is pinned in
+// way the smoke test skips without samples-controls - the smoke job of
+// ci.yml clones one. The missing-checkout message is pinned in
 // test/missing-siblings.test.mjs.
 //
-// The deploy test (deploy: true) also needs a ui-toolkit checkout (UI_KIT_HOME,
-// or .deps/ui-kit of the checkout, or ../ui-toolkit beside it) and the network
-// of test/npm-integration.test.mjs - it builds on the published
+// The deploy test (deploy: true) takes ui-toolkit from a checkout (UI_KIT_HOME,
+// .deps/ui-kit of the addon, ../ui-toolkit beside it) or lets the server fetch
+// it at the addon's pin, and needs the network of
+// test/npm-integration.test.mjs - it builds on the published
 // @abap2ui5/node-runtime in a workspace of its own - and runs only under
 // A2UI5_MCP_NETWORK_TESTS=1 (skipping with A2UI5_MCP_SKIP_NETWORK_TESTS=1)
 // like that test does.
@@ -20,7 +21,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  programNameOf, validTargetClass, resolveUiKit, uiKitOf, uiKitPin, headCommit, loadConverter, migrateReport, deployFiles,
+  programNameOf, validTargetClass, resolveUiKit, uiKitOf, uiKitPin, uiKitPlan, uiKitMismatch, deployReadiness, deployStage, headCommit,
+  loadConverter, migrateReport, deployFiles,
   UI_KIT_PROBE, UI_KIT_REPOSITORY, SetupError, transpilerHazards, codeOfLine, KernelEscapeError,
 } from '../lib/migrate.mjs';
 import { resolveCloudGui } from '../lib/repos.mjs';
@@ -122,10 +124,10 @@ test('uiKitOf: the list is the checkout\'s own UI_KIT_OBJECTS, with the pin and 
   const sha = 'be82fc699139333ce3af44fb34f845dd920a723d';
   const { gui, kit } = fakeCheckouts(base);
   // no pin, no .git: both unknown, and that is no error
-  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: null, commit: null });
+  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: null, commit: null, fetched: false });
   put(path.join(gui, '.github', 'deps.json'), JSON.stringify({ [UI_KIT_REPOSITORY]: { branch: 'main', sha } }));
   put(path.join(kit, '.git', 'HEAD'), `${'a'.repeat(40)}\n`);
-  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: sha, commit: 'a'.repeat(40) });
+  assert.deepEqual(await uiKitOf(gui, {}), { dir: kit, objects: KIT_OBJECTS, pinned: sha, commit: 'a'.repeat(40), fetched: false });
   assert.equal(uiKitPin(gui), sha);
   // the list follows the checkout: a changed script is read again, not served from the module cache
   const script = path.join(gui, 'scripts', 'ui-kit.mjs');
@@ -136,11 +138,34 @@ test('uiKitOf: the list is the checkout\'s own UI_KIT_OBJECTS, with the pin and 
   // a UI_KIT_HOME that is no checkout: said, not guessed around
   await assert.rejects(uiKitOf(gui, { UI_KIT_HOME: path.join(base, 'nowhere') }),
     (e) => e instanceof SetupError && /UI_KIT_HOME is set to .*nowhere, which is no ui-toolkit checkout/.test(e.message));
-  // no ui-toolkit checkout: where to clone it, and the commit the addon pins
+  /* no ui-toolkit checkout: it is fetched, at the commit the addon pins -
+   * the fetch injected here, the real one (git, by sha) is the deploy test's */
   fs.rmSync(kit, { recursive: true });
-  await assert.rejects(uiKitOf(gui, {}), (e) => e instanceof SetupError
+  const fetchedTo = path.join(base, 'workspace', 'ui-toolkit', sha);
+  const asked = [];
+  const fetchKit = async (o) => {
+    asked.push(o.sha);
+    put(path.join(fetchedTo, UI_KIT_PROBE));
+    return { ok: true, dir: fetchedTo, sha: o.sha, fetched: true };
+  };
+  assert.deepEqual(await uiKitOf(gui, {}, { fetchKit }), { dir: fetchedTo, objects: ['02/z2ui5_utk1.tabl'], pinned: sha, commit: sha, fetched: true });
+  assert.deepEqual(asked, [sha], 'the pin, and nothing else, is what is fetched');
+  // ... and every reason it is not fetched says so, with where to put a checkout by hand
+  const byHand = (e) => e instanceof SetupError
     && e.message.includes(`clone https://github.com/${UI_KIT_REPOSITORY} into ${path.join(gui, '.deps', 'ui-kit')}`)
-    && e.message.includes(`at the commit the addon pins (${sha})`) && /UI_KIT_HOME/.test(e.message));
+    && e.message.includes(`at the commit the addon pins (${sha})`) && /UI_KIT_HOME/.test(e.message);
+  const never = async () => assert.fail('nothing is fetched here');
+  await assert.rejects(uiKitOf(gui, { A2UI5_MCP_OFFLINE: '1' }, { fetchKit: never }), (e) => byHand(e) && /A2UI5_MCP_OFFLINE is set, so it is not fetched/.test(e.message));
+  await assert.rejects(uiKitOf(gui, {}, { fetchKit: async () => ({ ok: false, reason: 'git fetch exited 128: could not resolve host' }) }),
+    (e) => byHand(e) && /could not be fetched at the commit the addon pins \(git fetch exited 128: could not resolve host\)/.test(e.message));
+  await assert.rejects(uiKitOf(gui, {}, { fetchKit: async () => ({ ok: false, aborted: true, reason: 'cancelled' }) }), /could not be fetched .*\(cancelled\)/);
+  // a set UI_KIT_HOME is authoritative: a wrong path is reported, never fetched around
+  await assert.rejects(uiKitOf(gui, { UI_KIT_HOME: path.join(base, 'nowhere') }, { fetchKit: never }), /UI_KIT_HOME is set to/);
+  // what was fetched is not ui-toolkit as this server knows it: said, not copied from
+  await assert.rejects(uiKitOf(gui, {}, { fetchKit: async () => ({ ok: true, dir: path.join(base, 'empty'), fetched: true }) }), /has no src\/00\/z2ui5_cl_utk_util_context\.clas\.abap - its layout changed/);
+  // no pin: nothing to fetch by
+  fs.rmSync(path.join(gui, '.github', 'deps.json'));
+  await assert.rejects(uiKitOf(gui, {}, { fetchKit: never }), (e) => e instanceof SetupError && /pins no commit of it \(\.github\/deps\.json\) that could be fetched: clone https/.test(e.message));
   // a list that is not a list of objects below src/: the contract changed
   for (const bad of ['export const UI_KIT_OBJECTS = ["../../etc/passwd.clas"];', 'export const UI_KIT_OBJECTS = [];', 'export const OTHER = 1;', 'export const UI_KIT_OBJECTS = ["01/x.prog"];']) {
     const other = fakeCheckouts(fs.mkdtempSync(path.join(base, 'bad-')));
@@ -152,6 +177,59 @@ test('uiKitOf: the list is the checkout\'s own UI_KIT_OBJECTS, with the pin and 
   await assert.rejects(uiKitOf(old.gui, {}),
     (e) => e instanceof SetupError && /has no scripts\/ui-kit\.mjs - deploy: true needs the addon from its release 1\.153\.0 on/.test(e.message));
 }));
+
+/* setup_status says before a deploy what the deploy will say: both read
+ * uiKitPlan, so the report cannot promise a deploy the tool then refuses. */
+test('uiKitPlan / deployReadiness: a checkout, a fetch at the pin, or the reason there is neither - decided without network', inTemp(async (base) => {
+  const sha = 'be82fc699139333ce3af44fb34f845dd920a723d';
+  const { gui, kit } = fakeCheckouts(base);
+  put(path.join(gui, '.github', 'deps.json'), JSON.stringify({ [UI_KIT_REPOSITORY]: { sha } }));
+  put(path.join(kit, '.git', 'HEAD'), `${sha}\n`);
+  assert.deepEqual(uiKitPlan(gui, {}), { how: 'checkout', dir: kit, pinned: sha, commit: sha });
+  assert.deepEqual(deployReadiness(gui, {}), { ready: true, uiKit: kit });
+  // a checkout off the pin is used, and said
+  fs.writeFileSync(path.join(kit, '.git', 'HEAD'), `${'c'.repeat(40)}\n`);
+  const off = deployReadiness(gui, {});
+  assert.equal(off.ready, true);
+  assert.match(off.hint, /is at cccccccccccc, the abap-cloud-gui checkout pins be82fc699139/);
+  assert.equal(off.hint, uiKitMismatch(sha, 'c'.repeat(40)));
+  assert.equal(uiKitMismatch(sha, sha), null);
+  assert.equal(uiKitMismatch(null, sha), null, 'no pin: nothing to compare with');
+  assert.equal(uiKitMismatch(sha, null), null, 'a checkout without .git: its commit is not known, which is no mismatch');
+  // none: fetched on the first deploy - unless something says otherwise
+  fs.rmSync(kit, { recursive: true });
+  assert.equal(uiKitPlan(gui, {}).how, 'fetch');
+  assert.deepEqual(deployReadiness(gui, {}), { ready: true, uiKit: 'no checkout - fetched at the commit the addon pins (be82fc699139) on the first deploy' });
+  for (const [env, re] of [
+    [{ A2UI5_MCP_OFFLINE: '1' }, /A2UI5_MCP_OFFLINE is set, so it is not fetched/],
+    [{ UI_KIT_HOME: path.join(base, 'nowhere') }, /UI_KIT_HOME is set to .*nowhere, which is no ui-toolkit checkout/],
+  ]) {
+    const r = deployReadiness(gui, env);
+    assert.equal(r.ready, false);
+    assert.match(r.hint, re);
+    // the deploy refuses with the same sentence
+    await assert.rejects(uiKitOf(gui, env, { fetchKit: async () => assert.fail('not fetched') }), (e) => e.message === r.hint);
+  }
+  fs.rmSync(path.join(gui, '.github', 'deps.json'));
+  assert.match(deployReadiness(gui, {}).hint, /pins no commit of it/);
+  const old = fakeCheckouts(path.join(base, 'old'), { script: false });
+  assert.match(deployReadiness(old.gui, {}).hint, /needs the addon from its release 1\.153\.0 on/);
+}));
+
+test('deployStage: what was deployed and from where - a fetched ui-toolkit and one off the pin are said with it', () => {
+  const sha = 'be82fc699139333ce3af44fb34f845dd920a723d';
+  const plain = deployStage({ className: 'zcl_x', support: ['a', 'b'], dir: '/box', kit: { dir: '/kit', pinned: sha, commit: sha, fetched: false } });
+  assert.deepEqual(Object.keys(plain), ['ok', 'deployed', 'with', 'dir', 'uiKit', 'note']);
+  assert.deepEqual([plain.ok, plain.deployed, plain.with, plain.dir, plain.uiKit], [true, 'zcl_x', ['a', 'b'], '/box', '/kit']);
+  assert.match(plain.note, /only the tables of abap2UI5 and the addon/);
+  const fetched = deployStage({ className: 'zcl_x', support: [], dir: '/box', kit: { dir: '/ws/ui-toolkit/x', pinned: sha, commit: sha, fetched: true } });
+  assert.match(fetched.uiKitFetched, /fetched at the commit the addon pins \(be82fc699139\) into the workspace/);
+  assert.equal(fetched.uiKitWarning, undefined);
+  const off = deployStage({ className: 'zcl_x', support: [], dir: '/box', kit: { dir: '/kit', pinned: sha, commit: 'd'.repeat(40), fetched: false } });
+  assert.match(off.uiKitWarning, /is at dddddddddddd.*pins be82fc699139.*check ui-toolkit out at the pin/);
+  // a checkout whose commit cannot be told (a copy without .git) is no warning
+  assert.equal(deployStage({ className: 'zcl_x', support: [], dir: '/box', kit: { dir: '/kit', pinned: sha, commit: null, fetched: false } }).uiKitWarning, undefined);
+});
 
 test('deployFiles: the class, src/01, src/00 of ui-toolkit and the listed objects - every file of each object, test includes left out', inTemp((base) => {
   const { gui, kit } = fakeCheckouts(base);
@@ -395,7 +473,9 @@ function reachable() {
   return null;
 }
 
-const deploySkip = noConverter || (!resolveUiKit(cloudGui) && 'no ui-toolkit checkout (UI_KIT_HOME, .deps/ui-kit of abap-cloud-gui, ../ui-toolkit beside it)') || reachable() || false;
+/* No ui-toolkit checkout is no reason to skip: the deploy fetches it at the
+ * addon's pin, which is the path most people take (and the one CI runs). */
+const deploySkip = noConverter || reachable() || false;
 
 test('migrate_report deploy: true - the class runs on @abap2ui5/node-runtime and answers its selection screen', { skip: deploySkip, timeout: 15 * 60_000 }, async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-migrate-it-'));
@@ -418,7 +498,17 @@ test('migrate_report deploy: true - the class runs on @abap2ui5/node-runtime and
     assert.ok(a.deploy.stages.deploy.with.includes('z2ui5_cl_cgui_report'));
     // what the runtime takes from ui-toolkit came along: a utility of src/00, a listed popup, the stores' table
     for (const o of ['z2ui5_cl_utk_util_context', 'z2ui5_cl_utk_pop_select', 'z2ui5_utk1']) assert.ok(a.deploy.stages.deploy.with.includes(o), `${o} was deployed`);
-    assert.equal(a.deploy.stages.deploy.uiKit, resolveUiKit(cloudGui));
+    const local = resolveUiKit(cloudGui);
+    if (local) {
+      assert.equal(a.deploy.stages.deploy.uiKit, local);
+      assert.equal(a.deploy.stages.deploy.uiKitFetched, undefined);
+    } else {
+      const kitDir = path.join(env.A2UI5_MCP_WORKSPACE, 'ui-toolkit', uiKitPin(cloudGui));
+      assert.equal(a.deploy.stages.deploy.uiKit, kitDir, 'fetched into the workspace, at the pin');
+      assert.match(a.deploy.stages.deploy.uiKitFetched, /fetched at the commit the addon pins/);
+      assert.ok(fs.existsSync(path.join(kitDir, UI_KIT_PROBE)));
+      assert.ok(!fs.existsSync(path.join(cloudGui, '.deps', 'ui-kit')), 'the addon checkout is only read');
+    }
     assert.equal(a.deploy.stages.build.built, true);
     const snap = a.deploy.stages.start;
     assert.equal(snap.app, 'ZCL_MCP_R2C_HELLO');

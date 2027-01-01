@@ -10,7 +10,13 @@
   addon's own list (`UI_KIT_OBJECTS` in its `scripts/ui-kit.mjs`) and copies
   those objects and ui-toolkit's `src/00` from a ui-toolkit checkout:
   `UI_KIT_HOME`, else `.deps/ui-kit` of the addon (where its own scripts fetch
-  it), else `../ui-toolkit` beside it. The answer names that checkout, and says
+  it), else `../ui-toolkit` beside it - and with none of them the server
+  fetches ui-toolkit itself, with git at exactly the commit the addon pins,
+  into its workspace (`uiKitFetched` in the answer; not under
+  `A2UI5_MCP_OFFLINE`, not around a set `UI_KIT_HOME`), so cloning the addon is
+  the whole setup. `setup_status` says beforehand which it will be
+  (`repos.cloudGui.deploy`), in the sentence the deploy gives. The answer names
+  the checkout it used, and says
   (`uiKitWarning`) when it is not at the commit the addon pins. **`POPUPS_HOME`
   is no longer read** - `UI_KIT_HOME` takes its place - and a checkout of the
   addon from before 1.153.0 converts as before but is refused for `deploy`,

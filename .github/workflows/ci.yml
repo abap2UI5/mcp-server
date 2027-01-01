@@ -175,15 +175,12 @@ jobs:
       # ui-toolkit. No job cloned it, the tests skipped themselves, and the
       # deploy half stopped building when the addon moved from the popups
       # addon to ui-toolkit - noticed months later, by hand. ui-toolkit is
-      # fetched by the addon's own script, into .deps/ui-kit at the commit
-      # its .github/deps.json pins: the checkout lib/migrate.mjs looks for
-      # first, and the one the addon's own CI builds with.
+      # deliberately NOT checked out here: the deploy fetches it at the
+      # commit the addon pins, which is what somebody with only the addon
+      # cloned gets, and so the path this job should run.
       - run: git clone --depth 1 https://github.com/abap2UI5-addons/abap-cloud-gui
-      - name: abap-cloud-gui - its dependencies, and ui-toolkit at its pin
+      - run: npm ci --ignore-scripts
         working-directory: abap-cloud-gui
-        run: |
-          npm ci --ignore-scripts
-          node -e "import('./scripts/ui-kit.mjs').then((m) => console.log(m.uiKitDir()))"
       - run: npm ci
         working-directory: mcp-server
       # spec to the log, TAP to a file: the skip gate below reads the file
