@@ -45,6 +45,6 @@ test('an URL-encoded import (a namespaced object) is resolved to its file', () =
   let hook;
   ENCODED_PATHS.setup({ onResolve: (opts, fn) => { hook = { opts, fn }; } });
   assert.ok(hook.opts.filter.test('./open-abap-core/%23ui2%23cl_json.clas.mjs'));
-  assert.deepEqual(hook.fn({ path: './open-abap-core/%23ui2%23cl_json.clas.mjs', resolveDir: '/out' }), { path: path.join('/out', 'open-abap-core', '#ui2#cl_json.clas.mjs') });
+  assert.deepEqual(hook.fn({ path: './open-abap-core/%23ui2%23cl_json.clas.mjs', resolveDir: '/out' }), { path: path.resolve('/out', 'open-abap-core', '#ui2#cl_json.clas.mjs') });
   assert.equal(hook.fn({ path: 'pkg/%23x', resolveDir: '/out' }), undefined);
 });

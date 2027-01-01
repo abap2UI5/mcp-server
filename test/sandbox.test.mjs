@@ -121,7 +121,7 @@ test('the framework clone lands in the workspace, which the env var moves', () =
     assert.equal(workspaceRoot(), path.join(os.homedir(), '.abap2ui5-mcp'));
     assert.equal(frameworkCloneDir(), path.join(os.homedir(), '.abap2ui5-mcp', 'abap2UI5'));
     process.env.A2UI5_MCP_WORKSPACE = '/somewhere/else';
-    assert.equal(frameworkCloneDir(), path.join('/somewhere/else', 'abap2UI5'));
+    assert.equal(frameworkCloneDir(), path.resolve('/somewhere/else', 'abap2UI5'));
   } finally {
     if (saved === undefined) delete process.env.A2UI5_MCP_WORKSPACE;
     else process.env.A2UI5_MCP_WORKSPACE = saved;

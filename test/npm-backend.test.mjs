@@ -257,7 +257,8 @@ test('every npm the server spawns goes through npmCommand - a bare spawn of npm 
 test('npm is run without a shell, except on Windows where the arguments are quoted for cmd.exe', () => {
   const c = npmCommand(['install', 'express@^4.21.0 || ^5.0.0']);
   if (POSIX) assert.deepEqual(c, { cmd: 'npm', args: ['install', 'express@^4.21.0 || ^5.0.0'], shell: false });
-  else assert.deepEqual(c.args, ['install', '"express@^4.21.0 || ^5.0.0"']);
+  else if (c.shell) assert.deepEqual(c.args, ['install', '"express@^4.21.0 || ^5.0.0"']);
+  else assert.deepEqual(c.args.slice(1), ['install', 'express@^4.21.0 || ^5.0.0'], 'node npm-cli.js: no shell, nothing quoted');
   /* The Windows decisions, on every platform: npm is a .cmd script there,
    * which spawn runs only through cmd.exe (and Node joins the arguments
    * with spaces into ONE command line) - so every argument carrying a

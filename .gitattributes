@@ -1,0 +1,9 @@
+# Every text file is LF in the working tree, on every platform.
+#
+# Without this a Windows clone with git's default core.autocrlf checks the
+# files out with CRLF, and things that read them byte for byte stop agreeing
+# with what was committed: the hashes recorded for the vendored renderer
+# (lib/vendor/, test/vendor.test.mjs), the manifests rendered from server.json
+# (smithery.yaml, the environment table), the shebang lines of the bins.
+# The `windows` job of ci.yml failed on exactly those.
+* text=auto eol=lf

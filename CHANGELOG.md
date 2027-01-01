@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The test suite runs on Windows.** The `windows` job, added as
+  informational, failed 19 tests on its first run - none of them a defect of
+  the server, all of them a reason nobody could tell: a `.gitattributes` now
+  pins LF (a Windows clone checked the files out with CRLF, and the vendored
+  renderer's recorded hashes, the manifests rendered from `server.json` and the
+  bins' shebang lines no longer matched what was committed), and the tests
+  that assumed POSIX paths, a `PATH` spelled that way, a path where Node takes
+  a module specifier, or a process that can handle SIGTERM are portable or
+  skip with the reason.
 - **A wrong-typed argument is swept for every tool.**
   `test/wrong-arguments.test.mjs` calls each listed tool with its arguments
   swapped to wrong types, all null, nested lists and hostile values, and fails

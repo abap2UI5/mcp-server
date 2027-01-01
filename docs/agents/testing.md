@@ -73,7 +73,14 @@ Playwright's Chromium installed, `test/vendor.test.mjs` with the protocol
 commit `lib/vendor/adaptive-cards/source.json` records fetched by sha
 (`PROTOCOL_HOME`) - and fails when any of them still skips a test. A test
 that cannot run says so with `t.skip(reason)`, never with a bare `return`
-that counts as a pass. **No wall-clock windows in a test**: `node --test`
+that counts as a pass. **A test runs on Windows too, or says why not**: the
+`windows` job runs the suite there. What failed it the first time was never
+the server: a path built from `new URL(import.meta.url).pathname` (`/D:/...` -
+use `fileURLToPath`), an expected `/abs/path` where the code resolves (it
+gains the drive - use `path.resolve` on both sides), an absolute path handed
+to `node --import` (a specifier, so `pathToFileURL`), `env.PATH` read from a
+child's JSON (it is `Path` there), a signal a Windows process cannot handle,
+and CRLF checkouts (`.gitattributes` now pins LF). **No wall-clock windows in a test**: `node --test`
 runs the files in parallel, and "took < 1000 ms" fails on a loaded runner
 without a bug. A speed test asks whether the work scales linearly
 (`scalesLinearly` / `scalesLinearlyAsync` in `test/helpers/timing.mjs`, n

@@ -151,7 +151,9 @@ test('the checkout backend is started on the loopback interface only', async () 
  * port but lived on, and its exit event could land after the next backend
  * was live (the stale-exit guard in the exit handler is for that). A stop
  * now waits for the process to be gone, so a restart never runs beside the
- * old one. The fake lingers a second after SIGTERM, on purpose. */
+ * old one. The fake lingers a second after SIGTERM, on purpose - where a
+ * process can handle SIGTERM at all: on Windows a kill ends it at once, so
+ * there the stop has nothing to wait for and only the outcome is asserted. */
 test('a stop waits for the backend process to exit before it returns; the next start is the only backend', async () => {
   fs.writeFileSync(marker, '');
   await startBackend();
@@ -159,7 +161,7 @@ test('a stop waits for the backend process to exit before it returns; the next s
   const [old] = bootedPids();
   const t0 = Date.now();
   await stopBackend();
-  assert.ok(Date.now() - t0 >= 800, `the stop returned after ${Date.now() - t0} ms, before the lingering child exited`);
+  if (process.platform !== 'win32') assert.ok(Date.now() - t0 >= 800, `the stop returned after ${Date.now() - t0} ms, before the lingering child exited`);
   assert.equal(alive(old), false, 'the old backend is gone when the stop returns');
   await startBackend();
   assert.equal(backendStatus().running, true);
@@ -173,7 +175,7 @@ test('a stop waits for the backend process to exit before it returns; the next s
 /* A backend that does not end on SIGTERM (busy, or ignoring it) held the
  * port past a restart for good. After backendTiming.stopMs the stop kills
  * its tree with SIGKILL and returns once it is gone. */
-test('a backend that ignores SIGTERM is killed with SIGKILL after the bound, and the stop waits for it', async () => {
+test('a backend that ignores SIGTERM is killed with SIGKILL after the bound, and the stop waits for it', { skip: process.platform === 'win32' && 'a Windows process cannot ignore SIGTERM' }, async () => {
   /* What is asserted is the sequence, not a window of milliseconds: the
    * SIGTERM reached the backend first and was ignored (the knob), and when
    * the stop returns the process is gone - which, for a process that
@@ -291,7 +293,8 @@ test('the spawned backend sees none of a polluted parent environment', async () 
     await startBackend();
     const seen = JSON.parse(fs.readFileSync(envMarker, 'utf8')).env;
     for (const k of Object.keys(decoys)) assert.equal(seen[k], undefined, `${k} reached the backend child`);
-    assert.equal(seen.PATH, process.env.PATH, 'PATH is passed');
+    // by any spelling: Windows spells it Path, and the child's environment keeps the parent's spelling
+    assert.equal(seen[Object.keys(seen).find((k) => k.toUpperCase() === 'PATH')], process.env.PATH, 'PATH is passed');
     assert.equal(seen.PORT, String(PORT));
     assert.equal(seen.HOST, '127.0.0.1');
   } finally {
