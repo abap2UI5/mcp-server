@@ -54,6 +54,7 @@ module it belongs to and reaches the door by its `export *`.
 | `lib/build.mjs` | `planBuild`, `buildBackend` (single flight), and the build log `build_log` reads - the log is written by the build, so it stays beside it |
 | `lib/prebuilt.mjs` | the release asset (`downloadPrebuilt`, the size cap, the `.sha256` sidecar, the layout check), the framework clone, `transpileFramework` |
 | `lib/backend-process.mjs` | the backend child: `startBackend` / `stopBackend`, liveness, `appChildEnv`, `builtAppClasses` |
+| `lib/with-parent.mjs` | preloaded into the backend child: it ends when the server does, a SIGKILL of the server included |
 | `lib/ui5-routing.mjs` | the benign console rules, UI5 from the local `@openui5` packages, the CDN cache (`ui5RouteHandler`) |
 | `lib/bsp.mjs` | the frontend files of addons with controls, served from their abapGit BSP files (`bspRoots`, `bspIndex`, `bspRouteHandler`) |
 | `lib/browser.mjs` | Chromium (`resolveChromium`, `getBrowser`), `runApp`, `interactApp`, the screenshots |

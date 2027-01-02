@@ -135,3 +135,58 @@ test('a shutdown during a backend start leaves no backend behind', async () => {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+/* A client that sends SIGKILL after a short grace period (or an
+ * out-of-memory kill) ends the server without its shutdown. The backend went
+ * on holding the port, and every start of the next session failed on it. The
+ * second case is a backend whose main thread an app holds in an endless
+ * loop: a signal handled on that thread would never be seen. */
+for (const loops of [false, true]) {
+  test(`a server killed without a shutdown takes its backend along${loops ? ', one stuck in a loop too' : ''}`, async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-lifecycle-'));
+    const a2 = path.join(base, 'abap2UI5');
+    fs.mkdirSync(path.join(a2, 'node', 'srv'), { recursive: true });
+    fs.mkdirSync(path.join(a2, 'node', 'output'), { recursive: true });
+    fs.writeFileSync(path.join(a2, 'node', 'output', 'init.mjs'), '');
+    const pidFile = path.join(base, 'backend.pid');
+    const loopFile = path.join(base, 'loop');
+    fs.writeFileSync(
+      path.join(a2, 'node', 'srv', 'express.mjs'),
+      `import http from 'http';
+       import fs from 'fs';
+       fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+       http.createServer((req, res) => res.end('ok')).listen(process.env.PORT, process.env.HOST, () => console.log('Listening on ' + process.env.PORT));
+       setInterval(() => { if (fs.existsSync(${JSON.stringify(loopFile)})) { fs.writeFileSync(${JSON.stringify(loopFile)}, 'looping'); for (;;); } }, 20);`,
+    );
+    const { child, initialized, exited } = startServer({ A2UI5_HOME: a2, A2UI5_MCP_PORT: loops ? '3927' : '3926', A2UI5_MCP_BACKEND: '' });
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const until = async (cond, what) => {
+      for (let i = 0; !cond(); i += 1) {
+        assert.ok(i < 400, `${what} did not happen`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    };
+    let pid = null;
+    try {
+      await within(initialized, 15000, 'initialize');
+      const started = new Promise((resolve) => {
+        let out = '';
+        child.stdout.on('data', (d) => { out += d; if (/"id":2\b/.test(out)) resolve(out); });
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'backend', arguments: { action: 'start' } } }) + '\n');
+      assert.match(await within(started, 20000, 'the backend start'), /running[^,]*true/);
+      pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      if (loops) {
+        fs.writeFileSync(loopFile, '');
+        await until(() => fs.readFileSync(loopFile, 'utf8') === 'looping', 'the loop');
+      }
+      child.kill('SIGKILL');
+      await within(exited, 10000, 'the kill');
+      await until(() => !alive(pid), 'the end of the backend');
+    } finally {
+      child.kill('SIGKILL');
+      if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
+      fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+}
