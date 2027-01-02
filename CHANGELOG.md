@@ -434,6 +434,15 @@
   points to said `"running": false` and nothing else. It carries `lastCrash` (exit
   code or signal, time, the end of what the process printed) until the backend is
   stopped or built.
+- **`run_app` and `interact_app` end, and say why, when the backend stops
+  answering.** An app in an endless loop in its first roundtrip was reported as
+  booted and `ok` with an empty picture, and a page the backend never delivered
+  kept `run_app` from ever coming back, whatever `timeout_ms` said. `timeout_ms`
+  covers the page, UI5 and the app's first roundtrip now: a slow one is waited
+  for and its screen photographed, an unanswered one is an error that names the
+  loop and `backend { action: "restart" }`, and `interact_app` performs no action
+  on the empty screen. An event whose roundtrip is still unanswered at the end of
+  the script is an error too.
 - **A large screen is cut once.** The snapshot was fitted to exactly the answer
   budget, the note about what was cut went on top, and the answer was cut again -
   the note then named more rows than the answer held.
