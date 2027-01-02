@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { folderObjects, issueList, objectsMatcher } from '../lib/runtime.mjs';
+import { appClassesOf, folderObjects, issueList, objectsMatcher, deployApp } from '../lib/runtime.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = 'CLASS zcl_fold_app DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.\nCLASS zcl_fold_app IMPLEMENTATION.\nENDCLASS.\n';
@@ -115,6 +115,29 @@ async function withServer(base, fn) {
     await client.close();
   }
 }
+
+test('the apps of a folder: chained INTERFACES and a superclass count, an abstract base and a comment do not', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-fold-apps-'));
+  const clas = (name, head, body) => fs.writeFileSync(path.join(base, `${name}.clas.abap`),
+    `CLASS ${name} DEFINITION PUBLIC ${head}.\n  PUBLIC SECTION.\n${body}\nENDCLASS.\nCLASS ${name} IMPLEMENTATION.\nENDCLASS.\n`.replace(/\n/g, '\r\n'));
+  try {
+    clas('zcl_plain', 'FINAL', '    INTERFACES z2ui5_if_app.');
+    clas('zcl_chained', 'FINAL', '    INTERFACES:\n      if_serializable_object, " kept in the draft.\n      z2ui5_if_app.');
+    clas('zcl_base', 'ABSTRACT', '    INTERFACES z2ui5_if_app ALL METHODS ABSTRACT.');
+    clas('zcl_mid', 'INHERITING FROM zcl_base\n  ABSTRACT', '');
+    clas('zcl_list', 'INHERITING FROM ZCL_MID FINAL', '');
+    clas('zcl_note', 'FINAL', '*    INTERFACES z2ui5_if_app.\n    " INTERFACES z2ui5_if_app.\n    INTERFACES zif_z2ui5_if_app_like.');
+    clas('zcl_loop', 'INHERITING FROM zcl_loop', '');
+    assert.deepEqual(appClassesOf(folderObjects(base).objects).sort(), ['zcl_chained', 'zcl_list', 'zcl_plain']);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('one class that is an app through its superclass: the folder tools are named, not a missing interface', () => {
+  const source = 'CLASS zcl_list DEFINITION PUBLIC INHERITING FROM zcl_base.\nENDCLASS.\nCLASS zcl_list IMPLEMENTATION.\nENDCLASS.\n';
+  assert.throws(() => deployApp({ className: 'zcl_list', source }), /inherits from zcl_base.*deploy_folder/s);
+});
 
 test('a finding names its file, unless it is in the source of the one class linted', () => {
   const issue = (file) => ({ key: 'check_subrc', description: 'Check sy-subrc', file, start: { row: 8, col: 5 } });
