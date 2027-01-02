@@ -185,7 +185,8 @@ test('over stdio: scaffold_app takes class_name for class, validate_view takes s
     const synonym = await client.callTool({ name: 'scaffold_app', arguments: { class_name: 'zcl_syn_hello' } });
     assert.equal(text(synonym), text(declared));
     assert.doesNotMatch(text(synonym), /has no argument/);
-    assert.match(text(synonym), /zcl_syn_hello/i);
+    // without an app-template checkout the answer is the missing checkout - of both calls
+    if (!declared.isError) assert.match(text(synonym), /zcl_syn_hello/i);
     // the source: whatever this setup answers for it (a linter may be missing), it is the declared name's answer
     const abap = 'CLASS zcl_syn DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_syn IMPLEMENTATION.\nENDCLASS.\n';
     const view = await client.callTool({ name: 'validate_view', arguments: { source: abap } });
