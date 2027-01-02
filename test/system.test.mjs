@@ -202,6 +202,12 @@ test('a pinned certificate is accepted without a CA, any other is refused before
       assert.equal(res.body, 'ok');
     }
     assert.equal(sys.seen.requests, 2);
+    // and over a NEW connection each time: a resumed TLS session presents no certificate
+    for (let i = 0; i < 3; i++) {
+      const res = await nodeRequest(sys.url, { headers: { authorization: 'Basic x', connection: 'close' }, pin: sys.fingerprint });
+      assert.equal(res.status, 200);
+    }
+    sys.seen.requests = 2;
     // another pin: refused with nothing written - not the request line, not the logon
     sys.seen.bytes = 0;
     await assert.rejects(

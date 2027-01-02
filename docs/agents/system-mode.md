@@ -65,7 +65,8 @@ share a tool name inside one server.
   `whenTrusted`): a `ClientRequest` writes nothing - the Basic header
   included - until `end( )`, so a mismatch destroys the request with
   nothing sent (`CERT_PIN_MISMATCH`). Per request, so a kept-alive socket is
-  checked again. Strict: with a pin, a CA-verified certificate that is not
+  checked again. Pinned connections have an agent without a TLS session
+  cache (`pinnedAgent`): a resumed session presents no certificate to compare. Strict: with a pin, a CA-verified certificate that is not
   the pinned one is refused too. The blanket `A2UI5_MCP_SYSTEM_INSECURE_TLS`
   stays for the read-only mode: `writeConfig` makes it a problem of every
   write tool, together with plain `http:` off the loopback (`plainHttp`,
