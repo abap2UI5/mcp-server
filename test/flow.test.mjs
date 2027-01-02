@@ -178,6 +178,53 @@ test('the recording runs act on the same row wherever it is, as a replay does', 
   assert.equal(flow.steps[0].expect.title, 'picked 0');
 });
 
+test('the ids of a screen are not kept: a step is written by model path and event name', async () => {
+  // the change a replay must survive: a field and a button before the ones the flow used shift every id
+  const app = ({ more = false, label = 'Sort down', gone = false } = {}) => {
+    const values = {};
+    const screen = (title) => {
+      const fields = [...(more ? ['/NEW'] : []), '/FIRST', '/SECOND'].map((path, i) => ({ id: `f${i + 1}`, path, value: values[path] ?? '' }));
+      const actions = [
+        ...(more ? [{ event: 'DELETE', label: 'Delete' }] : []),
+        { event: 'SAVE', label: 'Save' }, { event: 'SORT', label: 'Sort up', args: ['ASC'] },
+        ...(gone ? [] : [{ event: 'SORT', label, args: ['DESC'] }]),
+        { event: 'PICK', label: 'Pick', scope: 'row', table: 't1' }, { event: 'PICK', label: 'Pick', scope: 'row', table: 't2' },
+      ].map((a, i) => ({ id: `a${i + 1}`, enabled: true, scope: 'screen', args: [], ...a }));
+      const rows = [{ ID: '1' }];
+      return { session: 'S', title, fields, actions, tables: [{ id: 't1', path: '/T_ONE', rowCount: 1, rows }, { id: 't2', path: '/T_TWO', rowCount: 1, rows }] };
+    };
+    return {
+      async start() { return screen('start'); },
+      async act(session, { values: v, event, row }) {
+        const now = screen('');
+        for (const [k, x] of Object.entries(v || {})) values[(now.fields.find((f) => f.id === k) || { path: k }).path] = x;
+        const a = now.actions.find((x) => x.id === event)
+          || now.actions.find((x) => x.event === event && (x.scope === 'row') === (row !== undefined && row !== null));
+        return screen(`${a.event} ${a.args.join()}${a.table || ''}`);
+      },
+    };
+  };
+  const steps = [{ values: { f2: 'B', 't1/0/ID': '9' }, event: 'a1' }, { event: 'a2' }, { event: 'a3' }, { event: 'a4', row: 0 }, { event: 'a5', row: 0 }];
+  const { flow } = await recordFlow(app(), { app: 'zcl_a', steps }, { gapMs: 0 });
+  assert.deepEqual(flow.steps[0].values, { '/SECOND': 'B', '/T_ONE/0/ID': '9' });
+  assert.deepEqual(flow.steps.map((s) => s.event), ['SAVE', 'SORT', 'SORT', 'PICK', 'PICK']);
+  assert.deepEqual(flow.steps.map((s) => s.actionIs), [undefined, undefined,
+    { label: 'Sort down', args: ['DESC'] }, undefined, { label: 'Pick', args: [], table: '/T_TWO' }], 'said only where the name alone fires another action');
+  assert.equal(flow.steps[2].expect.title, 'SORT DESC');
+  const moved = await runFlow(app({ more: true }), parseFlow(JSON.stringify(flow)));
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal((await runFlow(app({ label: 'Sort down (3)' }), flow)).ok, true, 'the arguments name it when the label moved on');
+  const gone = await runFlow(app({ gone: true }), flow);
+  assert.equal(gone.failedAt, '3 SORT');
+  assert.match(gone.steps[3].error, /not on the screen any more: SORT .*DESC/);
+});
+
+test('a step that is none is refused before anything runs', async () => {
+  const never = { start: () => assert.fail('started') };
+  await assert.rejects(recordFlow(never, { app: 'zcl_a', steps: [null] }), /step 1 is no object/);
+  await assert.rejects(recordFlow(never, { app: 'zcl_a', steps: [{ event: 'A' }, { action: 'SAVE' }] }), /step 2 has 'action' - a step takes values, event, row and args/);
+});
+
 test('ignore: an essence path the flow names is never compared', () => {
   const a = essence({ title: 'T', fields: [{ path: '/A', value: 1 }], texts: ['x'] });
   const b = essence({ title: 'T', fields: [{ path: '/A', value: 2 }], texts: [] });

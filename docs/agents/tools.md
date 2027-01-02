@@ -187,7 +187,9 @@ is an addon). The comparison (`compareEssence`) asserts only what the file
 holds: a recorded fact gone or different fails, something new does not -
 except messages and table rows, compared whole (an extra error or row is a
 behaviour). Noise, in three layers: ids, the session and the order of
-actions are no part of the essence and rows are a canonically sorted
+actions are no part of the essence (an id a step was given is written as the
+model path or the event name it stood for, plus `actionIs` - label, arguments,
+table - where the name alone fires another action), rows are a canonically sorted
 multiset; a step's `row` is recorded as `rowIs` (the row's content, without the
 cells that differ between the runs; with the index beside it only where that
 fits several rows) and found again by content; `recordFlow` runs the steps three times
