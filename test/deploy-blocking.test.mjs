@@ -12,6 +12,8 @@ const TAIL = 'Error: check_syntax, Method "_bind_edit" not found, methodCallChai
 test('blockingDevObjects: the dev apps a failed build names, once each, framework objects left out', () => {
   assert.deepEqual(blockingDevObjects(TAIL, ['zcl_old_app', 'zcl_other', 'zcl_todo_app']), ['zcl_old_app', 'zcl_other']);
   assert.deepEqual(blockingDevObjects(TAIL, []), []);
+  assert.deepEqual(blockingDevObjects('Error: parser_error, Statement does not exist, "METHODS", zif_bad.intf.abap:3', ['zif_bad.intf']), ['zif_bad']);
+  assert.deepEqual(blockingDevObjects('Building\nType of ZORD_HEAD-MATNR is VoidType(MATNR), make sure the type is known\nnpm build: the transpiler exited 1', ['zcl_a', 'zord_head.tabl']), ['zord_head'], 'a table is named without a file');
   assert.deepEqual(blockingDevObjects('no file named', ['zcl_old_app']), []);
 });
 

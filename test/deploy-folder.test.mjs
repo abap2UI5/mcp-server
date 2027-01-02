@@ -182,6 +182,32 @@ test('deploy_folder writes every object into the sandbox, names the apps, and re
   }
 });
 
+test('remove_app lists and removes what deploy_folder deployed besides the classes', async () => {
+  const base = project();
+  fs.mkdirSync(path.join(base, 'corpus', 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'corpus', 'scripts', 'e2e-build.mjs'), '// probe\n');
+  fs.writeFileSync(path.join(base, 'src', 'lib', 'zord_status.dtel.xml'), '<abapGit/>');
+  fs.writeFileSync(path.join(base, 'src', 'lib', 'zord_status.doma.xml'), '<abapGit/>');
+  try {
+    await withServer(base, async (call) => {
+      await call('deploy_folder', { path: path.join(base, 'src'), lint: false });
+      const list = async () => JSON.parse((await call('remove_app', {})).text);
+      const remove = async (name) => JSON.parse((await call('remove_app', { class_name: name })).text);
+      assert.deepEqual((await list()).otherObjects, ['zfold_tab.tabl', 'zif_fold.intf', 'zord_status.doma', 'zord_status.dtel']);
+      assert.deepEqual((await list()).devApps.sort(), ['zcl_fold_app', 'zcl_fold_help'], 'the classes as before');
+      const gone = await remove('zif_fold');
+      assert.equal(gone.removed, 1);
+      assert.deepEqual(gone.objects, ['zif_fold.intf']);
+      assert.deepEqual((await remove('zord_status.doma')).objects, ['zord_status.doma'], 'the one named by its type');
+      assert.deepEqual((await list()).otherObjects, ['zfold_tab.tabl', 'zord_status.dtel']);
+      assert.equal((await remove('zif_fold')).removed, 0);
+      assert.equal((await call('remove_app', { class_name: '../zif_fold.intf' })).isError, true, 'the name gate holds with a type too');
+    });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('deploy_folder serves the BSP of the folder instead of skipping its pages; verify_project stops where a stage fails', async () => {
   const base = project();
   fs.mkdirSync(path.join(base, 'corpus', 'scripts'), { recursive: true });
