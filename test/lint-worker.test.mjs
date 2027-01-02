@@ -19,7 +19,8 @@ import { fakeRelease, fakeTemplate, APP, VERSION } from './helpers/npm-fixture.m
  * the registry holds and how often addDependencies ran in this process;
  * SLOW blocks findIssues for seconds (the timeout test); CRASH exits the
  * worker (the fallback test); THROW makes addFile throw (the reset test);
- * ONDISK says whether the file was on disk while it was linted. */
+ * ONDISK says whether the file was on disk while it was linted; ORPHAN
+ * reports a superclass that is not there. */
 const FAKE_CORE = `
 let adds = 0;
 class Position { constructor(r, c) { this.r = r; this.c = c; } getRow() { return this.r; } getCol() { return this.c; } }
@@ -45,6 +46,7 @@ class Registry {
       if (raw.includes('SLOW')) { const t = Date.now(); while (Date.now() - t < 5000) { /* busy */ } }
       if (raw.includes('FINDME')) out.push(new Issue(file, 'findme', 'found FINDME', 'Error'));
       if (raw.includes('ONDISK')) out.push(new Issue(file, 'ondisk', String(require('fs').existsSync(file)), 'Info'));
+      if (raw.includes('ORPHAN')) out.push(new Issue(file, 'superclass_final', 'Super class "zcl_base" not found', 'Error'));
       if (raw.includes('DEPS')) out.push(new Issue(file, 'deps', 'deps:' + this.deps.size + ' adds:' + adds, 'Info'));
     }
     return out;
@@ -460,4 +462,20 @@ test('lint_abap keeps its class out of the sandbox while it lints, a deployed on
   assert.equal(cli.ok, true, JSON.stringify(cli));
   assert.ok(fs.existsSync(process.env.LINT_RECORD), 'the CLI ran');
   assert.deepEqual(files(), before);
+}));
+
+test('lint_abap lints a class that is no app, deploy_app still refuses it', () => withWarmRelease(async () => {
+  const { handle } = await import('../lib/handlers.mjs');
+  const helper = 'CLASS zcl_helper DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_helper IMPLEMENTATION.\nENDCLASS.\n';
+  const ask = async (abap_source) => JSON.parse((await handle('lint_abap', { abap_source }, {})).content[0].text);
+  assert.deepEqual((await ask(`${helper}* FINDME`)).issues.map((i) => i.rule), ['findme']);
+  const clean = await ask(helper);
+  assert.equal(clean.ok, true);
+  assert.match(clean.next, /deploy_folder/, 'deploy_app would refuse it');
+  assert.match((await ask(APP('zcl_warm'))).next, /^deploy_app/);
+  // an app on a base class: deploy_app refuses it, the lint says where the superclass comes from
+  const child = 'CLASS zcl_child DEFINITION PUBLIC INHERITING FROM zcl_base.\nENDCLASS.\nCLASS zcl_child IMPLEMENTATION.\nENDCLASS.\n';
+  assert.match((await ask(`${child}* ORPHAN`)).hint, /superclass zcl_base is not in the dev sandbox: deploy_folder/);
+  await assert.rejects(async () => handle('deploy_app', { abap_source: child }, {}), /inherits from zcl_base/);
+  await assert.rejects(async () => handle('deploy_app', { abap_source: helper }, {}), /does not implement z2ui5_if_app/);
 }));
