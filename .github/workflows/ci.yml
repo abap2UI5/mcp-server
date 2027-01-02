@@ -265,6 +265,6 @@ jobs:
           set -euo pipefail
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=tap --test-reporter-destination=/tmp/browser.tap \
-            test/interact-browser.test.mjs test/mcp-app.test.mjs test/vendor.test.mjs
+            test/interact-browser.test.mjs test/interact-steps.test.mjs test/mcp-app.test.mjs test/vendor.test.mjs
           # no --allow: the job exists so that none of them skips
           node scripts/check-skips.mjs /tmp/browser.tap
