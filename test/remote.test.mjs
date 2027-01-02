@@ -628,6 +628,27 @@ test('a sign-in page in place of a file is a failed download, not the file', wit
   assert.match(fs.readFileSync(path.join(stale.root, 'CAPABILITIES.md'), 'utf8'), /^# Map/);
 }));
 
+/* Node's fetch rejects with "fetch failed" and the reason in `cause`. */
+test('a download that got no answer says why, and which switch of Node helps', withEnv(async () => {
+  const failing = (message, cause) => async () => { throw Object.assign(new TypeError(message), cause ? { cause } : {}); };
+  const reason = async (fetchImpl, opts) => (await hydrate('corpus', { fetchImpl, force: true, ...opts })).error;
+  const dns = await reason(failing('fetch failed', Object.assign(new Error('getaddrinfo ENOTFOUND raw.githubusercontent.com'), { code: 'ENOTFOUND' })));
+  assert.match(dns, /^fetch failed for https:\/\/raw\.githubusercontent\.com\/\S+ \(getaddrinfo ENOTFOUND raw\.githubusercontent\.com\) - behind a proxy\? .*NODE_USE_ENV_PROXY=1/);
+  const ca = await reason(failing('fetch failed', Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' })));
+  assert.match(ca, /SELF_SIGNED_CERT_IN_CHAIN: self-signed certificate in certificate chain\).*NODE_EXTRA_CA_CERTS/);
+  // both addresses of a name refused: an AggregateError without a message
+  assert.match(await reason(failing('fetch failed', Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }))), /\(ECONNREFUSED\) - behind a proxy/);
+  // cut off in the body: the reason, and no advice that does not fit
+  const cut = await reason(async () => ({ ok: true, status: 200, text: failing('terminated', Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' })) }));
+  assert.match(cut, /^terminated for \S+ \(UND_ERR_SOCKET: other side closed\)$/);
+  // a network that swallows the request: the signal's own timeout
+  const swallowed = (url, { signal }) => new Promise((resolve, reject) => {
+    const alive = setInterval(() => {}, 1000); // the timeout signal alone does not keep the process up
+    signal.addEventListener('abort', () => { clearInterval(alive); reject(signal.reason); });
+  });
+  assert.match(await reason(swallowed, { timeoutMs: 20 }), /^no answer for \S+ within 0\.02 s - behind a proxy\?/);
+}));
+
 /* A2UI5_MCP_REMOTE_REF: the mirror pinned per repository. */
 test('remoteRefs reads <repository>=<ref> pairs and reports what names nothing', () => {
   assert.deepEqual(remoteRefs({}), { refs: {}, problems: [] });
