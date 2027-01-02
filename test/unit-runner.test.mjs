@@ -16,6 +16,7 @@ import {
   parseUnitOutput, runUnitTests, keepGoingRunner, filteredRunner, methodSelector, statementStart, abapPosition,
   RUNNER_LOOP, METHOD_LOOP, FAILED_MARK, FAILED_END,
 } from '../lib/runtime.mjs';
+import { failureText } from '../lib/unit.mjs';
 import { fitUnitResult } from '../lib/budget.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -190,6 +191,46 @@ test('parseUnitOutput: the wrapped runner\'s crash is nobody\'s test; the genera
   const out = 'ZCL_A: running ltcl_a->first\nError: out of memory';
   assert.equal(parseUnitOutput(out, 1, { keepGoing: true }).failed, null, 'outside the wraps: the run\'s error, not the last test');
   assert.equal(parseUnitOutput(out, 1).failed.method, 'first', 'the generated runner stopped at the test that was running');
+});
+
+/* What console.log prints of a thrown ABAP object (node-runtime 1.152.0),
+ * with `frames` stack lines and the object's own fields at its end. */
+const thrown = (cls, frames, fields, previous = 'undefined') => [
+  `<ref *1> ${cls} [Error]`,
+  ...Array.from({ length: frames }, (_, i) => `    at async #h${i} (file:///home/runner/.abap2ui5-mcp/runtime/1.152.0/apps-unit-2101-AbCdEf/project/zcl_calc.clas.testclasses.mjs:${i + 1}:5)${i === frames - 1 ? ' {' : ''}`),
+  '  me: ABAPObject {', '    value: [Circular *1],', '    qualifiedName: undefined,', '    RTTIName: undefined', '  },',
+  '  INTERNAL_ID: 212,', '  FRIENDS_ACCESS_INSTANCE: <ref *2> { SUPER: [Circular *2] },',
+  '  previous: ABAPObject {', `    value: ${previous},`, "    qualifiedName: 'CX_ROOT',", "    RTTIName: '\\\\CLASS=CX_ROOT'", '  },',
+  '  textid: Character {', `    value: '${' '.repeat(32)}',`, '    constant: false,', '    numeric: undefined,', '    length: 32,', '    extra: undefined', '  },',
+  '  kernel_errid: Character {', `    value: '${' '.repeat(30)}',`, '    constant: false,', '    numeric: undefined,', '    length: 30,',
+  "    extra: { qualifiedName: 'CHAR30', ddicName: 'CHAR30', description: '' }", '  },',
+  '  get_longtext: [AsyncFunction: if_message$get_longtext],', '  get_text: [AsyncFunction: if_message$get_text],',
+  ...fields, '}',
+].join('\n');
+const str = (name, value) => `  ${name}: String { value: ${value}, qualifiedName: 'STRING', enumValues: undefined },`;
+
+test('a failed assertion says what it compared, however deep its stack', () => {
+  const raw = thrown('kernel_cx_assert', 8, [str('actual', "'3'"), str('expected', "'4'"), str('msg', "'the sum'")]);
+  assert.ok(raw.indexOf("'the sum'") > 2000, 'the message is past the cut');
+  const error = parseUnitOutput(['ZCL_CALC: running ltcl->bad', ...block(['ZCL_CALC', 'ltcl', 'bad'], raw)].join('\n'), 1, { keepGoing: true }).failed.error;
+  assert.equal(error.split('\n')[0], "kernel_cx_assert: the sum - expected '4', actual '3'");
+  assert.match(error, /at async #h0 /);
+  assert.match(error, /at async #h7 \([^{]*\)$/);
+  // the assertion's own message names the values already; one split over lines is one
+  assert.match(failureText(thrown('kernel_cx_assert', 1, [str('actual', "'3'"), str('expected', "'4'"),
+    '  msg: String {', "    value: 'Expected 4,\\n' +", "      'got 3',", "    qualifiedName: 'STRING'", '  }'])), /^kernel_cx_assert: Expected 4,\\ngot 3\n/);
+  // assert_true and the like leave both values empty
+  assert.match(failureText(thrown('kernel_cx_assert', 1, [str('actual', "''"), str('expected', "''"), str('msg', '"it\'s off"')])), /^kernel_cx_assert: it's off\n/);
+});
+
+test('an exception keeps its own attributes and the exception before it; another shape stays as it is', () => {
+  const own = failureText(thrown('zcx_order', 2, [str('mv_order', "'4711'")], 'cx_sy_zerodivide [Error]'));
+  assert.match(own, /^zcx_order\n {4}at async #h0 /);
+  assert.match(own, /mv_order: String \{ value: '4711'/);
+  assert.match(own, /value: cx_sy_zerodivide \[Error\]/);
+  assert.doesNotMatch(own, /INTERNAL_ID|kernel_errid|get_longtext/);
+  assert.doesNotMatch(failureText(thrown('zcx_order', 2, [])), /previous/);
+  for (const e of ['Error: boom\n    at f (x.mjs:1:2)', 'cx_root [Error]', '']) assert.equal(failureText(e), e);
 });
 
 test('parseUnitOutput asks locate for the topmost frame of the failing object\'s test include', () => {
