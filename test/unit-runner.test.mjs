@@ -346,6 +346,45 @@ test('runUnitTests: a failure followed by a pass, and each failure on its ABAP l
   assert.deepEqual(fs.readdirSync(apps).filter((f) => f.startsWith('index-mcp-')), [], 'the wrapped runner is removed again');
 });
 
+test('runUnitTests: an ABAP exception is its class, its text and the stack - not the object, with the message cut off its end', { skip: process.platform === 'win32' && 'POSIX paths in the fake build' }, async (t) => {
+  /* the exceptions of the transpiled runtime, as far as the report reads them */
+  const cx = `const abap = (v) => ({ get: () => v });
+class cx_root extends Error {
+  constructor(text, previous) { super(); this.said = text; this.textid = abap(' '.repeat(32)); this.previous = abap(previous); }
+  async get_text() { return abap(this.said); }
+}
+class cx_sy_zerodivide extends cx_root {}
+class lcx_own extends cx_root { EXTRA_CX = { INTERNAL_FILENAME: 'zcl_a.clas.abap', INTERNAL_LINE: 12 }; }
+class lcx_mute extends cx_root { async get_text() { throw new Error('no text'); } }
+class kernel_cx_assert extends cx_root {
+  constructor(msg, actual, expected) { super('An exception was raised.'); this.actual = abap(actual); this.expected = abap(expected); this.msg = abap(msg); }
+}
+`;
+  const xml = '<View>'.repeat(200);
+  const apps = fakeBuild(t, {
+    'zcl_a.clas.testclasses.mjs': cx + testModule('ltcl_a', { methods: {
+      plain: "throw new kernel_cx_assert(\"Expected '2', got '1'\", '1', '2');",
+      msg: "throw new kernel_cx_assert('12 rows', '1', '2');",
+      fail: "throw new kernel_cx_assert('the message', '', '');",
+      long: `throw new kernel_cx_assert('the view', '${xml}<A/>${xml}', '${xml}<B/>${xml}');`,
+      dump: "throw new lcx_own('not saved', new cx_sy_zerodivide('Division by zero.'));",
+      mute: "throw new lcx_mute('x');",
+      js: "throw new TypeError('no such thing');",
+    } }),
+    'index.mjs': generatedRunner(push('ZCL_A', 'ltcl_a', ['plain', 'msg', 'fail', 'long', 'dump', 'mute', 'js'])),
+  });
+  const res = await runUnitTests({ className: 'zcl_a', appsDir: apps });
+  const error = Object.fromEntries(res.failures.map((f) => [f.method, f.error]));
+  assert.match(error.plain, /^kernel_cx_assert: Expected '2', got '1'\n\s+at /);
+  assert.match(error.msg, /^kernel_cx_assert: 12 rows \(expected '2', got '1'\)\n/, 'a message of its own does not hide the values');
+  assert.match(error.fail, /^kernel_cx_assert: the message\n/);
+  assert.match(error.long, /^kernel_cx_assert: the view \(expected '\.\.\..*<B\/>.*, got '\.\.\..*<A\/>.*; the same up to character 1201\)\n\s+at /, 'long values from where they differ');
+  assert.match(error.dump, /^lcx_own: not saved \(raised at zcl_a\.clas\.abap:12\)\n {2}previous: cx_sy_zerodivide: Division by zero\.\n\s+at /);
+  assert.match(error.mute, /lcx_mute/, 'an exception without a text is printed as it is');
+  assert.match(error.js, /^TypeError: no such thing\n\s+at /);
+  for (const m of ['plain', 'msg', 'fail', 'long', 'dump']) assert.doesNotMatch(error[m], /textid|INTERNAL_LINE/);
+});
+
 test('runUnitTests: teardown runs after a failing test', { skip: process.platform === 'win32' && 'POSIX paths in the fake build' }, async (t) => {
   const apps = calcBuild(t, { teardownLog: true });
   const lines = [];
