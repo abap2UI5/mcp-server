@@ -1528,3 +1528,34 @@ test('a repeated template keeps what does not read the row: its field is filled 
   await app.client.act(m.session, { event: 'OPEN', row: 1 });
   assert.deepEqual(app.bodies[3].S_FRONT.T_EVENT_ARG, ['a1']);
 });
+
+test('a row action whose enabled or visible reads the row is refused in the rows it is off in, and only there', async () => {
+  const app = fakeApp(page(
+    '<Table items="{/T}"><columns><Column/><Column/></columns><items><ColumnListItem><cells><CheckBox selected="{OK}"/><HBox>'
+    + '<Button text="Del" enabled="{= ${S} === \'A\'}" press=".eB([\'DEL\'], ${K})"/><Button text="Ok" enabled="{OK}" press=".eB([\'OK\'], ${K})"/>'
+    + '<Button text="Lock" visible="{= !${L}}" press=".eB([\'TURN\'], ${K}, \'X\')"/><HBox visible="{L}"><Button text="Unlock" press=".eB([\'TURN\'], ${K}, \'\')"/></HBox>'
+    + '<Button text="Never" enabled="{NO}" press=".eB([\'NEVER\'], ${K})"/><Button text="All" press=".eB([\'ALL\'], ${K})"/>'
+    + '</HBox></cells></ColumnListItem></items></Table>'
+    + '<FlexBox items="{/T}"><GenericTile header="Tile" visible="{L}" press=".eB([\'TILE\'], ${K})"/></FlexBox>',
+  ), { T: [{ K: 'k0', S: 'A', OK: false, L: false, NO: false }, { K: 'k1', S: 'B', OK: true, L: true, NO: false }, { K: 'k2', S: 'A', OK: true, L: false, NO: false }] });
+  let s = await app.client.start('z_t');
+  assert.deepEqual(s.actions.map((a) => [a.label, a.enabled, a.enabledRows]), [
+    ['Del', true, [0, 2]], ['Ok', true, [1, 2]], ['Lock', true, [0, 2]], ['Unlock', true, [1]], ['Never', false, undefined], ['All', true, undefined], ['Tile', true, [1]],
+  ]);
+  await rejects(app.client.act(s.session, { event: 'DEL', row: 1 }), /^action a1 \(Del\) is disabled in row 1 of table t1 - it can be fired in row 0, 2$/);
+  await rejects(app.client.act(s.session, { event: 'a3', row: 1 }), /^action a3 \(Lock\) is not shown in row 1 of table t1 - it can be fired in row 0, 2$/);
+  await rejects(app.client.act(s.session, { event: 'TILE', row: 0 }), /^action a7 \(Tile\) is not shown in row 0 of table t2 - it can be fired in row 1$/);
+  await rejects(app.client.act(s.session, { event: 'NEVER', row: 0 }), /^action a5 \(Never\) is disabled - allowed events: /);
+  await rejects(app.client.act(s.session, { event: 'DEL', row: 3 }), /row 3 does not exist/);
+  await rejects(app.client.act(s.session, { event: 'OK', row: 2, values: { 't1/2/OK': false } }), /is disabled in row 2 of table t1 once the values are filled - it can be fired in row 1$/);
+  assert.equal(app.bodies.length, 1, 'refusals send nothing');
+  const fire = async (act) => {
+    s = await app.client.act(s.session, act);
+    return app.bodies.at(-1).S_FRONT.T_EVENT_ARG;
+  };
+  assert.deepEqual(await fire({ event: 'DEL', row: 2 }), ['k2']);
+  assert.deepEqual(await fire({ event: 'TILE', row: 1 }), ['k1']);
+  // one event, two buttons that take turns: the one the row has
+  assert.deepEqual(await fire({ event: 'TURN', row: 0 }), ['k0', 'X']);
+  assert.deepEqual(await fire({ event: 'TURN', row: 1 }), ['k1', '']);
+});

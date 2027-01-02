@@ -141,6 +141,7 @@ so far, all additive:
 | Added | What |
 | --- | --- |
 | `tables[].control` `sap.m.SelectDialog`, `sap.m.TableSelectDialog` | selection dialogs are tables; their `confirm` is a row action (the pick, see [the pick](#the-pick-a-selection-dialogs-confirm)) |
+| `actions[].enabledRows` | optional, on a row action that is off or hidden in some rows |
 | `messages[].source` `popover`, `messageview` | the items of a `sap.m.MessagePopover` / `sap.m.MessageView` |
 | `messages[].subtitle`, `messages[].description` | optional, on those items |
 | `tables[].control` any other control with a bound aggregation | a FlexBox of tiles, a Carousel, an IconTabBar, Breadcrumbs (see [tables](#tables)); the wires of its template are row actions |
@@ -214,7 +215,8 @@ One per abap2UI5 event wire in a visible control's attribute —
 | `label` | Page `navButtonPress` → `Back`; a wire on a field → `<field label>: <trigger>`; else the control's literal `text`, `title`, `header`, `tooltip`, `headerText`, `ariaLabel`, else the icon name, else `row <trigger> (<type>)` in a row template, else the trigger |
 | `control` | the control the wire sits on |
 | `trigger` | the UI5 event (`press`, `change`, `valueHelpRequest`, `selectionChange`, …) |
-| `enabled` | the control's `enabled` (literal, bound, expression) |
+| `enabled` | the control's `enabled` (literal, bound, expression); one that reads the row is `false` only when it is off in every row |
+| `enabledRows` | *(extension)* a row action whose `enabled` or `visible` (its own, or that of a control around it in the template) reads the row: the indexes of the rows in `rows` it can be fired in. Absent when that is all of them, and when `enabled` is `false` |
 | `scope` | `row` when the wire sits in a table's row template (`items`/`rows` template, `rowActionTemplate`, `rowSettingsTemplate`, the template of any other bound aggregation) or is a row event on the table itself (`itemPress`, `selectionChange`, `rowSelectionChange`, `cellClick`, `rowPress`, `delete`, `beforeOpenContextMenu`, and a selection dialog's `confirm`); else `screen` |
 | `table` | the table id, only when `scope` is `row` |
 | `layer` | the layer of the control |
@@ -427,6 +429,9 @@ The current state from the last response kept — no roundtrip.
      button with `enabled="{/OPEN}"`, `OPEN` set to `false` in the same
      act): the browser cannot press it then. A refused act sends nothing
      and leaves the values unapplied.
+   - A `row` in which a row action is disabled or not shown → error naming the
+     rows it can be fired in. Of two row actions of one table with the same
+     event name, the one that is on in that row is fired.
    - A row action whose arguments read the row needs `row` (0-based, within
      `rowCount`; a non-negative integer - a number or a string of digits,
      anything else is refused); a `$parameters`/`$expr` argument the row does not fill (see
