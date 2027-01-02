@@ -210,3 +210,41 @@ test('validate_view with explain: true still fits one answer', { skip }, async (
     await client.close();
   }
 });
+
+/* With the render gate off - or not installed, the usual state of an npx
+ * install - a document the property gate knows no control in was `ok: true`. */
+test('an xml argument that is no view is refused, not answered ok; a source without a view says so', { skip }, async () => {
+  const { handle } = await import('../lib/handlers.mjs');
+  const view = '<mvc:View xmlns:mvc="sap.ui.core.mvc" xmlns="sap.m"><Page title="p"/></mvc:View>';
+  for (const tool of ['validate_view', 'fix_view', 'screenshot_view']) {
+    const fenced = await handle(tool, { xml: `\`\`\`xml\n${view}\n\`\`\``, render: false }, {});
+    assert.equal(fenced.isError, true, tool);
+    assert.match(fenced.content[0].text, /not an XML document.*markdown fence/, tool);
+    const bare = await handle(tool, { xml: '<View><Page titel="p"/></View>', render: false }, {});
+    assert.equal(bare.isError, true, tool);
+    assert.match(bare.content[0].text, /<View> has no namespace/, tool);
+  }
+  const ask = async (args) => JSON.parse((await handle('validate_view', { render: false, ...args }, {})).content[0].text);
+  const ok = await ask({ xml: view });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.notes, []);
+  const asString = await ask({
+    abap_source: FIXABLE_APP.replace(/ {4}DATA\(view\)[\s\S]*popup_model_update\( \)\.\n/, '    client->view_display( `<mvc:View><Nope/></mvc:View>` ).\n'),
+  });
+  assert.equal(asString.reconstructedDocs, 0);
+  assert.match(asString.notes.join('\n'), /no view was checked/);
+  const nothing = JSON.parse((await handle('fix_view', { xml: view }, {})).content[0].text);
+  assert.match(nothing.note, /^nothing to fix/);
+});
+
+test('xmlProblem leaves everything but a missing root or namespace to the gates', async () => {
+  const { xmlProblem } = await import('../lib/validate.mjs');
+  for (const xml of [
+    '\uFEFF<?xml version="1.0" encoding="utf-8"?>\n<!-- a <b> -->\n<mvc:View\n  xmlns:mvc="sap.ui.core.mvc"\n  xmlns=\'sap.m\'>\n</mvc:View>',
+    '<core:FragmentDefinition xmlns="sap.m" xmlns:core = "sap.ui.core"/>',
+    '<View controllerName="a>b" xmlns="sap.ui.core.mvc"/>',
+    '<View xmlns=sap.m>', // malformed: the gate names it
+    '<',
+  ]) assert.equal(xmlProblem(xml), null, xml);
+  for (const xml of ['', 'a view', '<mvc:View xmlns="sap.m"/>', '<Page title="p">']) assert.equal(typeof xmlProblem(xml), 'string', xml);
+});
