@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findRemoved, annotateRemoved, removedApiEntries, resetRemovedApi, explainRemoved } from '../lib/removed-api.mjs';
+import { findRemoved, removedInQuery, annotateRemoved, removedApiEntries, resetRemovedApi, explainRemoved } from '../lib/removed-api.mjs';
 
 const ENTRIES = [
   { name: '_bind_edit', kind: 'method', status: 'removed', replacement: '_bind( )', since: '1.151.0', note: 'deprecated since 1.142.0' },
@@ -23,6 +23,22 @@ test('findRemoved: exact before pattern, case-insensitive, by kind', () => {
   assert.equal(findRemoved(ENTRIES, 'z2ui5_cl_pop_js_loader', ['class']).status, 'removed', 'the exact entry outranks the pattern');
   assert.equal(findRemoved(ENTRIES, 'zcl_my_class', ['class']), null);
   assert.equal(findRemoved(null, 'x', ['class']), null);
+});
+
+test('removedInQuery: the removed names a search carries, as code writes them', () => {
+  const entries = [...ENTRIES,
+    { name: 'z2ui5_if_app~check_initialized', kind: 'attribute', status: 'removed', replacement: 'check_on_init( )' },
+    { name: 'cs_event-nav_to_route', kind: 'constant', status: 'removed', replacement: 'nav_app_call( )' },
+    { name: 'custom_mapper', kind: 'parameter', of: '_bind', status: 'removed', replacement: 'json' },
+  ];
+  const names = (q) => removedInQuery(entries, q).map((e) => e.name);
+  assert.deepEqual(names('client->_bind_edit( name )'), ['_bind_edit']);
+  assert.deepEqual(names('IF check_initialized = abap_false'), ['z2ui5_if_app~check_initialized']);
+  assert.deepEqual(names('client->cs_event-nav_to_route'), ['cs_event-nav_to_route']);
+  assert.deepEqual(names('Z2UI5_CL_POP_TO_CONFIRM or z2ui5_cl_xml_view'), ['z2ui5_cl_pop_*', 'z2ui5_cl_xml_view']);
+  assert.deepEqual(names('bind edit'), []);
+  assert.deepEqual(names('zcl_my_class'), []);
+  assert.deepEqual(removedInQuery(null, '_bind_edit'), []);
 });
 
 test('annotateRemoved: the abaplint messages deploy_app returns, as they are', () => {

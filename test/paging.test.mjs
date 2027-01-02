@@ -99,6 +99,9 @@ function fakes() {
   write('abap2UI5/.claude/skills/ui5-check/SKILL.md', '---\nname: ui5-check\n---\nPreamble.\n\n## View case\n\nsmall\n');
   // the documentation site: more matching pages than one default answer lists
   write('docs/package.json', JSON.stringify({ name: 'abap2ui5-docs' }));
+  write('docs/docs/public/api/deprecations.json', JSON.stringify({ schema: 1, entries: [
+    { name: '_bind_edit', kind: 'method', status: 'removed', replacement: '_bind( )', since: '1.151.0' },
+  ] }));
   write('docs/docs/index.md', '# Home\n\nThe start page.\n');
   for (let i = 0; i < 25; i++) write(`docs/docs/cookbook/page_${String(i).padStart(2, '0')}.md`, `# Page ${i}\n\n## Binding\n\nhow binding works, part ${i}.\n`);
   // a sample catalogue with many rows
@@ -424,8 +427,9 @@ test('examples says how many matches were found only by a control the view build
 });
 
 /* A miss was a bare `matches: 0` - in `examples` under a `next` about "the
- * closest match", in `capabilities` read as "abap2UI5 cannot do that". */
-test('a search without a match says what is near', async () => {
+ * closest match", in `capabilities` read as "abap2UI5 cannot do that" - and a
+ * name that left abap2UI5 was not told from a typo. */
+test('a search without a match says what is near, and what became of a removed name', async () => {
   await withServer(async (call) => {
     const sample = await call('examples', { query: 'button tabelle', repo: 'samples' });
     assert.equal(sample.matches, 0);
@@ -447,6 +451,10 @@ test('a search without a match says what is near', async () => {
     assert.equal(doc.closest.length, 5);
     assert.match((await call('docs_search', { query: 'suchhilfe' })).hint, /the site is in English/);
 
+    const gone = await call('api_reference', { query: 'client->_bind_edit( )' });
+    assert.deepEqual(gone.removed.map((r) => [r.name, r.replacement]), [['_bind_edit', '_bind( )']]);
+    assert.match(gone.hint, /_bind_edit left abap2UI5/);
+    assert.equal((await call('examples', { query: '_bind_edit' })).removed[0].replacement, '_bind( )');
     const near = await call('api_reference', { query: 'entry_close tab', kind: 'constant' });
     assert.deepEqual(near.closest.map((e) => [e.kind, e.name]), [['constant', 'cs_event']]);
   });
