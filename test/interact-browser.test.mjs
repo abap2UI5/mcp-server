@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { locate, performAction, settle, trackRequests, watchUi5, ui5LoadReport, bootOrUi5Failure } from '../lib/runtime.mjs';
+import { actionError } from '../lib/browser.mjs';
 import { parseActions } from '../lib/interact.mjs';
 
 const PAGE = `<!doctype html><html><body>
@@ -97,6 +98,12 @@ test('the four actions drive a page the way a UI5 view expects', async (t) => {
     // Playwright's message - what interact_app records per action
     const [missing] = parseActions([{ action: 'click', text: 'No such button' }]);
     await assert.rejects(performAction(page, missing, 300), /Timeout|waiting for/);
+    // what the report says of an element that is there is read from
+    // Playwright's call log - its wording, checked on the real thing
+    await page.evaluate(() => { document.getElementById('plain').disabled = true; });
+    const [off, far] = parseActions([{ action: 'click', id: 'plain' }, { action: 'drag', id: 'save', to_id: 'nowhere' }]);
+    assert.match(await performAction(page, off, 500).catch((e) => actionError(off, e, 500)), /^the element with the id 'plain' is in the page .*: it is not enabled/);
+    assert.match(await performAction(page, far, 500).catch((e) => actionError(far, e, 500)), /^no element with the id 'nowhere'/);
     // a fill too: its look for the editable element waited Playwright's 30 s
     // default before the fill's own timeout began
     const [fillMissing] = parseActions([{ action: 'fill', id: 'no-such-field', value: 'x' }]);
