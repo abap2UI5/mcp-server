@@ -9,8 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   hydrate, fetchRemoteFile, safeRelPath, isRemoteCheckout, readMarker, remoteRoot, remoteEnabled,
-  mirrorFresh, remoteStatus, lastHydrate, resetRemote, remoteRefs, REMOTE_REF_ENV, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES,
-} from '../lib/remote.mjs';
+  mirrorFresh, remoteStatus, lastHydrate, resetRemote, remoteRefs, REMOTE_REF_ENV, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES, mirrorUsable } from '../lib/remote.mjs';
 import { resolveKey, REPO_DIRS } from '../lib/repos.mjs';
 import { privateDirProblem } from '../lib/private-dir.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
@@ -610,6 +609,15 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
 }));
 
 /* HTTP 200 with a page in GitHub's place: a captive portal, a proxy's block page. */
+test('a mirror without a file the server mirrors is not fresh, whatever its marker says', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `text of ${rel}`]));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files) });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch({}) })).fromCache, 'whole and fresh');
+  fs.rmSync(path.join(root, REMOTE_FILES.corpus[0]));
+  assert.equal((await hydrate('corpus', { fetchImpl: fakeFetch(files) })).fetched, true);
+  assert.ok(fs.existsSync(path.join(root, REMOTE_FILES.corpus[0])));
+}));
+
 test('a sign-in page in place of a file is a failed download, not the file', withEnv(async () => {
   const page = '\n<!DOCTYPE html>\n<html><head><title>Sign in to the network</title></head></html>';
   const portal = async () => ({ ok: true, status: 200, text: async () => page });
@@ -709,19 +717,20 @@ test('a pin to a ref that is not there is reported, never answered from the main
   const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `main's ${rel}`]));
   assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files) })).fetched);
   await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({ 'src/x.clas.abap': 'main' }) });
-  const mainRoot = resolveKey('corpus');
-  assert.ok(mainRoot);
+  // asked of the mirror, not of resolveKey: a sibling checkout beside this one comes before it there
+  const mainRoot = remoteRoot('corpus');
+  assert.ok(mirrorUsable('corpus'));
 
   process.env[REMOTE_REF_ENV] = 'samples-controls=v9.9.9';
   const gone = await hydrate('corpus', { fetchImpl: fakeFetch({}) });
   assert.equal(gone.root, null, JSON.stringify(gone));
-  assert.equal(resolveKey('corpus'), null, 'the mirror of main stood in for the pinned ref');
+  assert.equal(mirrorUsable('corpus'), false, 'the mirror of main stood in for the pinned ref');
   assert.match(remoteStatus('corpus'), /HTTP 404 .*A2UI5_MCP_REMOTE_REF pins abap2UI5\/samples-controls to 'v9\.9\.9'/);
   await assert.rejects(fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({}) }), /v9\.9\.9/);
 
   // the other server is untouched
   delete process.env[REMOTE_REF_ENV];
-  assert.equal(resolveKey('corpus'), mainRoot);
+  assert.equal(remoteRoot('corpus'), mainRoot);
   assert.equal(mirrorFresh('corpus'), true);
 }));
 
@@ -732,8 +741,9 @@ test('a mirror directory an older version filled from a pinned ref is refetched,
   // what that version left: the plain directory, its marker naming the pin
   fs.writeFileSync(path.join(root, MARKER), JSON.stringify({ ...readMarker(root), branch: 'v1.2.3' }));
   assert.equal((await hydrate('corpus', { fetchImpl: fakeFetch({}) })).root, null);
-  assert.equal(resolveKey('corpus'), null);
+  assert.equal(mirrorUsable('corpus'), false);
   assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files), force: true })).fetched);
-  assert.equal(resolveKey('corpus'), root);
+  assert.ok(mirrorUsable('corpus'));
+  assert.equal(remoteRoot('corpus'), root);
   assert.ok(!fs.existsSync(at), 'a file of the other ref stayed in the mirror');
 }));
