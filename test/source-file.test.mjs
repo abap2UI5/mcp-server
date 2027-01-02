@@ -85,6 +85,10 @@ test('the local classes beside a class file are deployed with it; a class sent a
     assert.equal(fs.readFileSync(deployed, 'utf8'), 'CLASS lcl_view DEFINITION.\nENDCLASS.\n');
     await deploy({ abap_source: app });
     assert.ok(fs.existsSync(deployed), 'text says nothing about the includes');
+    const plain = path.join(dir, 'zcl_app.abap');
+    fs.writeFileSync(plain, app);
+    await deploy({ file: plain });
+    assert.ok(fs.existsSync(deployed), 'neither does a file that is no abapGit class file');
     fs.rmSync(locals);
     assert.equal((await deploy({ file })).includesFrom, undefined);
     assert.ok(!fs.existsSync(deployed), 'the class on disk has none any more');

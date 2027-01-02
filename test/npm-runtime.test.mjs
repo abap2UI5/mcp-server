@@ -324,6 +324,14 @@ test('buildStanding: an app is older than its sources when a class it uses chang
   deployApp({ className: 'zcl_npm_a', source: user, testclasses: TESTS() });
   assert.equal(buildStanding('zcl_npm_a'), null);
   assert.equal(readAppSource('zcl_npm_a').staleInBackend, true);
+  // a helper taken out is a change as well, and so is a domain the app's fields hang on
+  deployAll();
+  removeApp('zcl_npm_help');
+  assert.match(buildStanding('zcl_npm_a').message, /^zcl_npm_help, which zcl_npm_a uses, changed/);
+  deployAll();
+  assert.equal(buildStanding('zcl_npm_a'), null);
+  fs.writeFileSync(path.join(sandbox().dir, 'zcl_npm_help.doma.xml'), '<DD01V/>');
+  assert.match(buildStanding('zcl_npm_a').message, /^zcl_npm_help, which/);
 }));
 
 test('build_backend on the package: the sandbox transpiled, the dev tests run alone, a removed app pruned', withNpm(async (t, { workspace, dir }) => {

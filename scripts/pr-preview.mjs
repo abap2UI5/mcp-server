@@ -47,11 +47,11 @@ export function parseArgs(argv) {
 }
 
 /* The files a playground link of a class carries: the class and its includes beside it. */
-function linkFiles(classFile) {
+export function linkFiles(classFile) {
   const files = [{ name: path.basename(classFile).toLowerCase(), source: fs.readFileSync(classFile, 'utf8').replace(/^\uFEFF/, '') }];
   for (const include of ['testclasses', 'locals_def', 'locals_imp']) {
     const at = classFile.replace(/\.clas\.abap$/i, `.clas.${include}.abap`);
-    if (fs.existsSync(at)) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
+    if (fs.lstatSync(at, { throwIfNoEntry: false })?.isFile()) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
   }
   return files;
 }
@@ -103,7 +103,7 @@ async function shoot(opts) {
     .map((file) => ({ class: classOfFile(file), file }));
   for (const app of apps) {
     const at = path.join(opts.head, app.file);
-    if (!fs.existsSync(at)) continue;
+    if (headFiles.get(app.class) !== at) continue; // gone from the head, or a link there
     // with the base classes it inherits from: the playground has nothing but the link
     const files = [at, ...superclassesOf(headSources, app.class).map((name) => headFiles.get(name))].flatMap(linkFiles);
     app.link = playgroundLink({ files, startClass: app.class, view: 'app' }).url;

@@ -336,7 +336,7 @@
   `deploy_app` refuse, or a boot without a browser, ended `verify_app` in that one
   sentence: no `stoppedAt`, and the stages that had already run were lost, the
   build included. It is the stage's failure in the report now, in
-  `verify_project` too.
+  `verify_project` too, and so is a lint or a recorded flow that cannot start.
 - **`remove_app` takes an interface or a table out of the sandbox too.**
   `deploy_folder` writes interfaces, tables, data elements, domains and table
   types, and one left broken stopped the build of every app with no way to
@@ -395,6 +395,10 @@
   joined call whose sandbox has changed builds again. `staleBuild` also names a
   helper class, interface or table the app uses that changed since the build;
   deploying the same text again is no change.
+- **`playground_link` opens the app, not its base class.** A folder whose app
+  inherits from an abstract class started the abstract one, and one with a
+  chained `INTERFACES:` was refused. The pull-request preview no longer puts an
+  include that is a symbolic link into the link it makes.
 - **A backend that does not start says why.** The error carried the last 500
   characters of the output, which were stack frames: a missing module was not
   named, and an app whose class constructor raises - it stops every deployed app

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { changedClassFiles, changedApps, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MARKER } from '../lib/pr-preview.mjs';
 import { superclassesOf } from '../lib/app-class.mjs';
-import { parseArgs, classFiles, sourcesOf } from '../scripts/pr-preview.mjs';
+import { parseArgs, classFiles, linkFiles, sourcesOf } from '../scripts/pr-preview.mjs';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
 const SHA = 'a'.repeat(40);
@@ -150,4 +150,14 @@ test('abap2ui5-preview: its arguments', () => {
     { cmd: 'shoot', head: 'h', headSha: 'x', paths: ['src', 'lib'], wipe: true });
   assert.deepEqual(parseArgs(['comment']).paths, ['src']);
   assert.throws(() => parseArgs(['shoot', 'stray']), /unexpected/);
+});
+
+test('an include that is a link is not in the public playground link', { skip: process.platform === 'win32' && 'a symbolic link needs a right of its own there' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-link-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'secret.env'), 'TOKEN=x');
+  fs.writeFileSync(path.join(dir, 'zcl_a.clas.abap'), 'CLASS zcl_a DEFINITION.');
+  fs.writeFileSync(path.join(dir, 'zcl_a.clas.testclasses.abap'), 'CLASS ltcl DEFINITION.');
+  fs.symlinkSync(path.join(dir, 'secret.env'), path.join(dir, 'zcl_a.clas.locals_imp.abap'));
+  assert.deepEqual(linkFiles(path.join(dir, 'zcl_a.clas.abap')).map((f) => f.name), ['zcl_a.clas.abap', 'zcl_a.clas.testclasses.abap']);
 });
