@@ -1466,3 +1466,17 @@ test('start: the start parameters follow the location\'s own query in SEARCH', a
   assert.equal(seen[0].SEARCH, '?app_start=zcl_app&source=demo');
   assert.equal(seen[1].SEARCH, '?app_start=zcl_app', 'none given: the location as it is');
 });
+
+test('a cell is written to the property it is bound to: a second column of the same one, a structure in the row, a second table of the same rows', async () => {
+  const app = fakeApp(page(
+    '<List items="{/T}"><StandardListItem title="{A}"/></List>'
+    + '<Table items="{/T}"><columns><Column/><Column/><Column/></columns><items><ColumnListItem><cells>'
+    + '<Text text="{QTY}"/><Input value="{QTY}"/><Input value="{ADR/CITY}"/></cells></ColumnListItem></items></Table>'
+    + '<Button text="Go" press=".eB([\'GO\'])"/>',
+  ), { T: [{ A: 'a0', QTY: 1, ADR: { CITY: 'Rome' } }, { A: 'a1', QTY: 2, ADR: { CITY: 'Oslo' } }] });
+  const s = await app.client.start('z_t');
+  assert.deepEqual(s.tables[1].editableCells, ['QTY_2', 'ADR/CITY']);
+  // named by the path both tables have: the one the column can be edited in
+  await app.client.act(s.session, { event: 'GO', values: { '/T/1/QTY_2': 5, 't2/0/ADR/CITY': 'Bonn' } });
+  assert.deepEqual(app.bodies[1].MODEL, { T: { __delta: { 1: { QTY: 5 }, 0: { ADR: { CITY: 'Bonn' } } } } });
+});
