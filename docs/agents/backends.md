@@ -294,7 +294,12 @@ serves as before. The workspace (`A2UI5_MCP_WORKSPACE`, default
   against the real core: 900 ms cold, 9 ms warm). The worker answers the
   CLI's `--format json` shape exactly (lint-host serializes the issues the
   way the CLI's Json formatter does), and `lintOnce` consumes either the
-  same way. The CLI stays the fallback, and `lintWarm` says why it ran:
+  same way. `lint_abap` never puts its class into the sandbox for a warm lint:
+  the files go into a temp directory and the worker reads them in place of the
+  class's own (`overlay`), because a build beside it transpiles the sandbox
+  folder as it is; only the CLI fallback has them there. Whatever writes the
+  sandbox takes a turn in the lint queue (`sandboxTurn`).
+  The CLI stays the fallback, and `lintWarm` says why it ran:
   no `@abaplint/core` of the CLI's version beside it (a framework checkout
   usually has the CLI alone), a config the worker does not mirror (the
   corpus' own - its `global.files` is the whole corpus; the worker mirrors

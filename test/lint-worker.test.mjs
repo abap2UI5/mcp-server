@@ -18,7 +18,8 @@ import { fakeRelease, fakeTemplate, APP, VERSION } from './helpers/npm-fixture.m
  * text carries FINDME is one finding; DEPS answers how many dependency files
  * the registry holds and how often addDependencies ran in this process;
  * SLOW blocks findIssues for seconds (the timeout test); CRASH exits the
- * worker (the fallback test); THROW makes addFile throw (the reset test). */
+ * worker (the fallback test); THROW makes addFile throw (the reset test);
+ * ONDISK says whether the file was on disk while it was linted. */
 const FAKE_CORE = `
 let adds = 0;
 class Position { constructor(r, c) { this.r = r; this.c = c; } getRow() { return this.r; } getCol() { return this.c; } }
@@ -43,6 +44,7 @@ class Registry {
       if (raw.includes('CRASH')) process.exit(3);
       if (raw.includes('SLOW')) { const t = Date.now(); while (Date.now() - t < 5000) { /* busy */ } }
       if (raw.includes('FINDME')) out.push(new Issue(file, 'findme', 'found FINDME', 'Error'));
+      if (raw.includes('ONDISK')) out.push(new Issue(file, 'ondisk', String(require('fs').existsSync(file)), 'Info'));
       if (raw.includes('DEPS')) out.push(new Issue(file, 'deps', 'deps:' + this.deps.size + ' adds:' + adds, 'Info'));
     }
     return out;
@@ -329,17 +331,15 @@ test('an idle worker is retired after A2UI5_MCP_LINT_IDLE_MS; a lint during the 
   }
 });
 
-/* Through lintApp on the npm backend: the fixture's release with a WORKING
- * fake core beside its abaplint - the lint runs warm, the recording CLI
- * stand-in is never spawned, and the answer has deploy_app's lint shape. */
-test('lintApp on the npm backend runs warm when the release has the cli\'s core, the CLI otherwise', async () => {
+/* The npm backend over a fixture release with a WORKING fake core beside its
+ * abaplint: `fn({ workspace })` lints warm, and nothing is installed. */
+async function withWarmRelease(fn) {
   const ENV = ['A2UI5_MCP_BACKEND', 'A2UI5_MCP_WORKSPACE', 'A2UI5_MCP_RUNTIME_VERSION', 'A2UI5_HOME', 'SAMPLES_CONTROLS_HOME',
     'AI_DEMOKIT_HOME', 'APP_TEMPLATE_HOME', 'A2UI5_MCP_REMOTE', 'A2UI5_MCP_OFFLINE', 'LINT_RECORD', 'A2UI5_MCP_LINT_WORKER'];
   const saved = Object.fromEntries(ENV.map((v) => [v, process.env[v]]));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-lint-warm-'));
   const workspace = path.join(root, 'workspace');
   const { resetNpmBackend } = await import('../lib/npm-backend.mjs');
-  const { deployApp, lintApp } = await import('../lib/runtime.mjs');
   try {
     process.env.A2UI5_MCP_BACKEND = 'npm';
     process.env.A2UI5_MCP_WORKSPACE = workspace;
@@ -357,26 +357,7 @@ test('lintApp on the npm backend runs warm when the release has the cli\'s core,
     const core = path.join(dir, 'node_modules', '@abaplint', 'core');
     fs.writeFileSync(path.join(core, 'package.json'), JSON.stringify({ name: '@abaplint/core', version: '2.120.60', main: 'index.js' }));
     fs.writeFileSync(path.join(core, 'index.js'), FAKE_CORE);
-
-    deployApp({ className: 'zcl_warm', source: `${APP('zcl_warm')}\n* FINDME DEPS` });
-    const lines = [];
-    const res = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
-    assert.equal(res.ok, false, JSON.stringify(res));
-    assert.deepEqual(res.issues.map((i) => [i.rule, i.message, i.line]), [['findme', 'found FINDME', 1], ['deps', 'deps:1 adds:1', 1]]);
-    assert.equal(res.totalRepoIssues, 2);
-    assert.ok(lines.some((l) => /abaplint 2\.120\.60 \(warm\): 1 dependency file\(s\) parsed/.test(l)), lines.join('\n'));
-    assert.ok(!fs.existsSync(process.env.LINT_RECORD), 'the CLI stand-in did not run');
-    assert.ok(!fs.existsSync(path.join(workspace, '.abaplint-mcp-dev.jsonc')), 'the config is removed after the lint');
-    const again = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
-    assert.equal(again.totalRepoIssues, 2);
-    assert.ok(lines.filter((l) => /\(warm\)/.test(l)).pop().startsWith("abaplint 2.120.60 (warm): 2 sandbox file"), `no dependency parse the second time:\n${lines.join("\n")}`);
-
-    // switched off: the CLI, recorded
-    process.env.A2UI5_MCP_LINT_WORKER = '0';
-    const cli = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
-    assert.equal(cli.ok, true, 'the recording stand-in answers clean');
-    assert.ok(fs.existsSync(process.env.LINT_RECORD), 'the CLI ran');
-    assert.ok(lines.some((l) => /A2UI5_MCP_LINT_WORKER=0 - running the CLI/.test(l)));
+    await fn({ workspace });
   } finally {
     await closeLintWorker();
     resetNpmBackend();
@@ -386,4 +367,97 @@ test('lintApp on the npm backend runs warm when the release has the cli\'s core,
     }
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}
+
+/* Through lintApp: the lint runs warm, the recording CLI stand-in is never
+ * spawned, and the answer has deploy_app's lint shape. */
+test('lintApp on the npm backend runs warm when the release has the cli\'s core, the CLI otherwise', () => withWarmRelease(async ({ workspace }) => {
+  const { deployApp, lintApp } = await import('../lib/runtime.mjs');
+  deployApp({ className: 'zcl_warm', source: `${APP('zcl_warm')}\n* FINDME DEPS` });
+  const lines = [];
+  const res = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
+  assert.equal(res.ok, false, JSON.stringify(res));
+  assert.deepEqual(res.issues.map((i) => [i.rule, i.message, i.line]), [['findme', 'found FINDME', 1], ['deps', 'deps:1 adds:1', 1]]);
+  assert.equal(res.totalRepoIssues, 2);
+  assert.ok(lines.some((l) => /abaplint 2\.120\.60 \(warm\): 1 dependency file\(s\) parsed/.test(l)), lines.join('\n'));
+  assert.ok(!fs.existsSync(process.env.LINT_RECORD), 'the CLI stand-in did not run');
+  assert.ok(!fs.existsSync(path.join(workspace, '.abaplint-mcp-dev.jsonc')), 'the config is removed after the lint');
+  const again = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
+  assert.equal(again.totalRepoIssues, 2);
+  assert.ok(lines.filter((l) => /\(warm\)/.test(l)).pop().startsWith('abaplint 2.120.60 (warm): 2 sandbox file'), `no dependency parse the second time:\n${lines.join('\n')}`);
+
+  // switched off: the CLI, recorded
+  process.env.A2UI5_MCP_LINT_WORKER = '0';
+  const cli = await lintApp('zcl_warm', { onLine: (l) => lines.push(l) });
+  assert.equal(cli.ok, true, 'the recording stand-in answers clean');
+  assert.ok(fs.existsSync(process.env.LINT_RECORD), 'the CLI ran');
+  assert.ok(lines.some((l) => /A2UI5_MCP_LINT_WORKER=0 - running the CLI/.test(l)));
+}));
+
+/* lint_abap's class is in the sandbox only for its own lint. In parallel the
+ * calls used to interleave: a broken source was answered clean, its class
+ * stayed deployed, and a deploy beside it was undone by the restore. */
+test('lint_abap in parallel with another lint and a deploy of the same class: each judges its own source, the deploy stays', () => withWarmRelease(async () => {
+  const { handle } = await import('../lib/handlers.mjs');
+  const { sandbox } = await import('../lib/sandbox.mjs');
+  const ask = async (tool, args) => JSON.parse((await handle(tool, args, {})).content[0].text);
+  const good = APP('zcl_warm');
+  const bad = `${good}\n* FINDME`;
+  const at = path.join(sandbox().dir, 'zcl_warm.clas.abap');
+
+  const [first, second] = await Promise.all([ask('lint_abap', { abap_source: bad }), ask('lint_abap', { abap_source: good })]);
+  assert.deepEqual(first.issues.map((i) => i.rule), ['findme'], 'the broken source is not answered clean');
+  assert.deepEqual(second.issues, [], 'nor the clean one with the findings of the other');
+  assert.ok(!fs.existsSync(at), 'neither class stays in the sandbox');
+
+  const [lint, deploy] = await Promise.all([ask('lint_abap', { abap_source: bad }), ask('deploy_app', { abap_source: good })]);
+  assert.deepEqual(lint.issues.map((i) => i.rule), ['findme']);
+  assert.equal(deploy.lint.ok, true, JSON.stringify(deploy));
+  assert.equal(fs.readFileSync(at, 'utf8').trim(), good.trim(), 'the deployed class is there');
+
+  const [, removed] = await Promise.all([ask('lint_abap', { abap_source: bad }), ask('remove_app', { class_name: 'zcl_warm' })]);
+  assert.ok(removed.removed);
+  assert.ok(!fs.existsSync(at), 'the restore does not bring a removed class back');
+}));
+
+/* A build transpiles the sandbox folder as it is: with the class of a
+ * lint_abap in it for the length of the lint, build_backend beside it failed
+ * on that class, or on a file the restore had just removed. */
+test('lint_abap keeps its class out of the sandbox while it lints, a deployed one of that name stays', () => withWarmRelease(async () => {
+  const { handle } = await import('../lib/handlers.mjs');
+  const { sandbox } = await import('../lib/sandbox.mjs');
+  const ask = async (tool, args) => JSON.parse((await handle(tool, args, {})).content[0].text);
+  const dir = sandbox().dir;
+  const fresh = await ask('lint_abap', { abap_source: `${APP('zcl_wip')}\n* ONDISK` });
+  assert.deepEqual(fresh.issues.map((i) => [i.rule, i.message, i.file]), [['ondisk', 'false', undefined]]);
+
+  // over a deployed class with a test include: the include is not linted with it, and nothing in the sandbox moves
+  await ask('deploy_app', { abap_source: APP('zcl_wip'), testclasses: 'CLASS ltcl_t DEFINITION FOR TESTING. ENDCLASS.\n* FINDME', lint: false });
+  const files = () => fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+  const before = files();
+  const over = await ask('lint_abap', { abap_source: `${APP('zcl_wip')}\n* FINDME` });
+  assert.deepEqual(over.issues.map((i) => [i.rule, i.file]), [['findme', undefined]]);
+  assert.deepEqual(files(), before);
+  // and the deployed source is what the next lint of the sandbox judges again
+  const { lintApp } = await import('../lib/runtime.mjs');
+  assert.deepEqual((await lintApp('zcl_wip')).issues.map((i) => [i.rule, i.file]), [['findme', 'zcl_wip.clas.testclasses.abap']]);
+
+  // local includes: those beside the class file go into the lint, and a source that came as text keeps the deployed ones
+  fs.writeFileSync(path.join(dir, 'zcl_wip.clas.locals_imp.abap'), '* FINDME deployed');
+  const withLocals = files();
+  const asText = await ask('lint_abap', { abap_source: APP('zcl_wip') });
+  assert.deepEqual(asText.issues.map((i) => [i.rule, i.file]), [['findme', 'zcl_wip.clas.locals_imp.abap']]);
+  const beside = JSON.parse((await handle('lint_abap', { abap_source: APP('zcl_wip') }, {
+    sourceFile: { path: path.join(dir, 'x', 'zcl_wip.clas.abap'), includes: { locals_def: '* ONDISK' } },
+  })).content[0].text);
+  assert.deepEqual(beside.issues.map((i) => [i.rule, i.message, i.file]), [['ondisk', 'false', 'zcl_wip.clas.locals_def.abap']]);
+  assert.deepEqual(files(), withLocals);
+  fs.rmSync(path.join(dir, 'zcl_wip.clas.locals_imp.abap'));
+
+  // the CLI reads the sandbox: the class is in it for that lint, and out again
+  process.env.A2UI5_MCP_LINT_WORKER = '0';
+  const cli = await ask('lint_abap', { abap_source: APP('zcl_new') });
+  assert.equal(cli.ok, true, JSON.stringify(cli));
+  assert.ok(fs.existsSync(process.env.LINT_RECORD), 'the CLI ran');
+  assert.deepEqual(files(), before);
+}));
