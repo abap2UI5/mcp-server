@@ -609,6 +609,25 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
   assert.equal(fs.statSync(nearAt).size, TEXT_MAX_BYTES - 10);
 }));
 
+/* HTTP 200 with a page in GitHub's place: a captive portal, a proxy's block page. */
+test('a sign-in page in place of a file is a failed download, not the file', withEnv(async () => {
+  const page = '\n<!DOCTYPE html>\n<html><head><title>Sign in to the network</title></head></html>';
+  const portal = async () => ({ ok: true, status: 200, text: async () => page });
+  const res = await hydrate('corpus', { fetchImpl: portal });
+  assert.equal(res.root, null, 'the page was mirrored');
+  assert.match(res.error, /CAPABILITIES\.md is an HTML page, not the file/);
+  await assert.rejects(fetchRemoteFile('samples', 'src/x.clas.abap', { fetchImpl: portal }), /is an HTML page/);
+  assert.equal(fs.existsSync(path.join(remoteRoot('samples'), 'src/x.clas.abap')), false);
+
+  // a copy that is there survives the page; a document that only CONTAINS markup is read
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, '# Map\n\n<html> is a tag']));
+  const good = await hydrate('corpus', { fetchImpl: fakeFetch(files), force: true });
+  assert.ok(good.fetched, JSON.stringify(good));
+  const stale = await hydrate('corpus', { fetchImpl: portal, force: true });
+  assert.ok(stale.stale);
+  assert.match(fs.readFileSync(path.join(stale.root, 'CAPABILITIES.md'), 'utf8'), /^# Map/);
+}));
+
 /* A2UI5_MCP_REMOTE_REF: the mirror pinned per repository. */
 test('remoteRefs reads <repository>=<ref> pairs and reports what names nothing', () => {
   assert.deepEqual(remoteRefs({}), { refs: {}, problems: [] });

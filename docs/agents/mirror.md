@@ -26,7 +26,7 @@ literals), `REMOTE_FILES` in `lib/remote.mjs` says which files each mirror
 carries, and `REMOTE_TOOLS` which tools trigger which mirror; `server.mjs`
 hydrates before the tool runs and before a resource read.
 
-Four rules, each pinned by `test/remote.test.mjs` and
+Five rules, each pinned by `test/remote.test.mjs` and
 `test/missing-siblings.test.mjs`:
 
 - **A set env var stays authoritative.** `A2UI5_HOME=/nowhere` is a
@@ -54,6 +54,9 @@ Four rules, each pinned by `test/remote.test.mjs` and
   the answer declares more, cut at the cap when it streams more, said by
   URL (the archive's cap is pinned in `test/interact.test.mjs`). Raise a
   cap only with a measured size behind it.
+- **An HTML page is never a file.** A sign-in or block page a network answers
+  with (HTTP 200) is a failed download (`fetchText`), not the guide: mirrored,
+  it was every tool's "nothing matches" for a day.
 - **A failed download degrades to what was there before.** With a cached
   mirror the stale copy stands in (`stale: true`); without one the tool
   degrades with its usual message plus the reason (`remoteStatus`). A
