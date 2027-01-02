@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  decideBackend, backendKind, sandbox, deployApp, removeApp, readAppSource, listDevApps, lintApp, buildBackend,
+  decideBackend, backendKind, sandbox, deployApp, removeApp, readAppSource, listDevApps, buildStanding, builtMarkerFile, lintApp, buildBackend,
   backendBuilt, runUnitTests, setupStatus, backendStatus, frameworkLintConfig, npmLintTarget, npmModeProblem, planBuild,
   npmPreferenceProblem, startBackend, buildLog, builtAppClasses,
 } from '../lib/runtime.mjs';
@@ -225,6 +225,52 @@ test('a workspace the build cannot write into fails the build with a reason, rec
   const box = await buildBackend({ mode: 'npm' });
   assert.equal(box.ok, false);
   assert.match(box.tail, /the build could not write its files: EEXIST/);
+}));
+
+/* The edit-and-look loop without the build between: an app that was never
+ * built, one that was never deployed, and the quiet one - a class deployed
+ * again after the build, which starts and runs the older code. */
+test('buildStanding: not built, not deployed, changed since the build - and a class deployed again unchanged is none of them', withNpm(async () => {
+  deployApp({ className: 'zcl_npm_a', source: APP('zcl_npm_a') });
+  assert.equal(buildStanding('zcl_npm_a'), null, 'no build at all: the tools say that themselves');
+  assert.equal((await buildBackend({ mode: 'auto' })).ok, true);
+  assert.equal(buildStanding('zcl_npm_a'), null, 'in the build, as deployed');
+  assert.equal(buildStanding('ZCL_NPM_A'), null, 'any spelling');
+  const never = buildStanding('zcl_npm_typo');
+  assert.equal(never.state, 'not-deployed');
+  assert.match(never.message, /neither in the built backend nor deployed - deploy_app it and run build_backend/);
+  deployApp({ className: 'zcl_npm_late', source: APP('zcl_npm_late') });
+  assert.equal(buildStanding('zcl_npm_late').state, 'not-built');
+  assert.match(buildStanding('zcl_npm_late').message, /no build has seen it yet - run build_backend/);
+  removeApp('zcl_npm_late');
+
+  // other text, no build: it starts, with the older code
+  const file = path.join(sandbox().dir, 'zcl_npm_a.clas.abap');
+  const ahead = (s) => { const d = new Date(Date.now() + s * 1000); fs.utimesSync(file, d, d); };
+  const before = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, `${before}* changed\n`);
+  ahead(2);
+  assert.equal(buildStanding('zcl_npm_a').state, 'changed');
+  assert.match(buildStanding('zcl_npm_a').message, /ran the OLDER code/);
+
+  /* the same text again: newer than the build by its date, and a build finds
+   * nothing to do. That answer settles it - it used to be stale for good,
+   * with "run build_backend" as the advice and `unchanged` as its result. */
+  fs.writeFileSync(file, before);
+  const marker = builtMarkerFile();
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(marker, past, past);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, true, 'by the dates alone');
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  const again = await buildBackend({ mode: 'auto' });
+  assert.equal(again.unchanged, true, again.tail);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, false);
+  assert.equal(buildStanding('zcl_npm_a'), null);
+  assert.equal(Math.round(fs.statSync(marker).mtimeMs / 1000), Math.round(past.getTime() / 1000), 'the marker keeps its date');
+  // and a deploy after THAT is stale again
+  fs.writeFileSync(file, `${before}* changed\n`);
+  ahead(2);
+  assert.equal(buildStanding('zcl_npm_a').state, 'changed');
 }));
 
 test('build_backend on the package: the sandbox transpiled, the dev tests run alone, a removed app pruned', withNpm(async (t, { workspace, dir }) => {

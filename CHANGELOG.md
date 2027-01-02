@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Starting a class the build does not hold says what to run.** `app_start`
+  answered a class that was deployed but not built (or never deployed) with the
+  framework's HTTP 500 and exception chain, `run_app` with a picture of its
+  error dialog and `booted: true`. `run_app`, `interact_app`, `app_start`,
+  `flow_record` and `flow_run` now refuse it at once: *deployed, but no build
+  has seen it yet - run build_backend*. And a class deployed **again** since the
+  build, which starts with its older code, is no longer silent: `staleBuild` in
+  the answer (beside the snapshot in `app_start`).
+- **`read_app` no longer calls a class stale for good.** Deployed again with the
+  same text, it was newer than the build, `build_backend` found nothing changed
+  and wrote nothing, and `read_app` went on advising `build_backend`. A build
+  that finds nothing changed now settles it.
+- **An argument under the name another tool uses for it is taken as meant.**
+  Most tools take the class as `class_name`, a few as `class` or `app`;
+  the source is `abap_source`, in `migrate_report` `source`. A call with the
+  other spelling was refused with the list of arguments. It is renamed now when
+  there is no doubt; a call that gives both is still refused.
 - **The test suite runs on Windows.** The `windows` job, added as
   informational, failed 19 tests on its first run - none of them a defect of
   the server, all of them a reason nobody could tell: a `.gitattributes` now

@@ -147,6 +147,19 @@ wait for text. What it cannot prove is the UI5 page itself, which needs the
 CDN or the corpus' packages; that half is the manual one.
 `setup.sh --no-corpus` is the setup for the corpus-free loop.
 
+**Where a class stands between the sandbox and the build** is asked once, by
+`buildStanding` (`lib/backend-process.mjs`), for every tool that starts an app
+(`run_app`, `interact_app`, `app_start`, `flow_record`, `flow_run`): not built
+and not deployed are refused with the tool to run, before a browser or a
+roundtrip; *changed since the build* starts and is said (`staleBuild`; beside
+the snapshot in `app_start`, whose JSON is a contract). Absence is decided by
+the class's module in the output, never by `app_list`, which misses a class
+that inherits `z2ui5_if_app`. Staleness is a comparison of dates, and a build
+that finds nothing changed writes no output: `noteUnchanged` (`lib/build.mjs`)
+records its start beside the marker, or a class deployed again with the same
+text would be stale for good. Do not touch `init.mjs` for that - the checkout's
+build record and the module cache hang on its date.
+
 ## The addon BSPs
 
 **The addon BSPs** (`lib/bsp.mjs`) are served at
