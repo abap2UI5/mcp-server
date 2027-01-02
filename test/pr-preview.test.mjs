@@ -68,8 +68,20 @@ test('the comment: its marker first, before and after side by side, a link only 
   assert.match(body, /\[Open in the browser playground\]\(https:\/\/abap2ui5\.github\.io/);
   assert.doesNotMatch(commentBody(m, { imageUrl: (n) => n, links: false }), /browser-playground/);
   const added = { ...m, apps: [{ ...m.apps[0], before: { missing: true }, after: { error: 'the build failed' } }] };
-  assert.match(commentBody(added, { imageUrl: (n) => n, links: false }), /\| new in this pull request \| did not boot: the build failed \|/);
+  assert.match(commentBody(added, { imageUrl: (n) => n, links: false }), /\| new in this pull request \| did not boot: `the build failed` \|/);
   assert.match(commentBody({ ...m, apps: [] }, { imageUrl: (n) => n, links: true }), /No app class/);
+});
+
+test('the text of a failed boot is shown, never rendered: no link, picture, mention or extra cell in the comment', () => {
+  const m = good();
+  m.apps[0].before = null;
+  m.apps[0].after = { error: 'x | `[a](https://example.org)` @octo/all ![](https://example.org/p.png)' };
+  const body = commentBody(checkManifest(m, () => null), { imageUrl: (n) => n, links: false });
+  const row = body.split('\n').find((l) => l.includes('did not boot'));
+  assert.equal(row.split('|').length, 4, 'two cells');
+  assert.match(row, /^\| - \| did not boot: `[^`|]*\[a\]\(https:[^`|]*@octo\/all[^`|]*` \|$/, 'one code span holds all of it');
+  m.apps[0].after = { error: '`|`' };
+  assert.match(commentBody(checkManifest(m, () => null), { imageUrl: (n) => n, links: false }), /did not boot: `no picture`/);
 });
 
 test('abap2ui5-preview: its arguments', () => {
