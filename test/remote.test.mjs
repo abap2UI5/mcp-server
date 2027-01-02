@@ -590,8 +590,9 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
   );
   assert.equal(declared.pulled(), 0);
 
-  // under the cap: read whole and decoded as text() decodes, a character
-  // split across two chunks included
+  // under the cap: read whole and written as a checkout has it - the byte
+  // order mark abapGit's sidecars start with (abaplint's xml_bom) and a
+  // character split across two chunks included
   const bytes = Buffer.from('\ufeffCLASS zcl_ok \u00e4\u00f6\u00fc.', 'utf8');
   const split = new ReadableStream({
     start(c) {
@@ -601,7 +602,7 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
     },
   });
   const at = await fetchRemoteFile('samples', 'src/zcl_ok.clas.abap', { fetchImpl: async () => new Response(split) });
-  assert.equal(fs.readFileSync(at, 'utf8'), await new Response(bytes).text());
+  assert.deepEqual(fs.readFileSync(at), bytes);
   // an answer just under the cap is still the file
   const near = bigBody(TEXT_MAX_BYTES - 10);
   const nearAt = await fetchRemoteFile('samples', 'src/zcl_near.clas.abap', { fetchImpl: async () => new Response(near.stream) });
