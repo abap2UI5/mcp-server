@@ -199,11 +199,15 @@ test('the transpile reads the sandbox and takes the package and open-abap-core a
   const filter = new RegExp(cfg.input_filter[0], 'i');
   for (const f of ['/ws/sandbox/zcl_a.clas.abap', '/ws/sandbox/zcl_a.clas.xml', '/ws/sandbox/zcl_a.clas.testclasses.abap', '/ws/sandbox/zif_b.intf.abap']) assert.ok(filter.test(f), f);
   for (const f of ['/ws/sandbox/README.md', '/ws/sandbox/package.devc.xml']) assert.ok(!filter.test(f), f);
-  for (const f of ['/ws/sandbox/zmcp_note.tabl.xml', '/ws/sandbox/zmcp_note_text.dtel.xml']) assert.ok(filter.test(f), `${f}: tables and data elements are input too`);
+  for (const f of ['/ws/sandbox/zmcp_note.tabl.xml', '/ws/sandbox/zmcp_note_text.dtel.xml', '/ws/sandbox/zmcp_status.doma.xml', '/ws/sandbox/zmcp_note_t.ttyp.xml']) {
+    assert.ok(filter.test(f), `${f}: dictionary objects are input too`);
+    assert.ok(new RegExp(fullTranspileConfig({ inputDir: 'a', outputDir: 'b', downportRel: 'c', coreRel: 'd', shimRel: 'e', setupRel: 'f' }).input_filter[0], 'i').test(f), `${f}: of a full build as well`);
+  }
 });
 
 test('tables: the sandbox\'s TABL and DTEL objects, their CREATE TABLE out of the transpiler\'s init.mjs, created at boot before the apps', () => {
   assert.deepEqual(devObjects(['zmcp_note.tabl.xml', 'zmcp_note_text.dtel.xml', 'zcl_a.clas.abap', 'ZS_X.tabl.xml']), ['zcl_a.clas', 'zmcp_note.tabl', 'zmcp_note_text.dtel', 'zs_x.tabl']);
+  assert.deepEqual(devObjects(['zmcp_status.doma.xml', 'zmcp_note_t.ttyp.xml']), ['zmcp_note_t.ttyp', 'zmcp_status.doma']);
   assert.deepEqual(devOutputFiles(['zmcp_note.tabl.mjs', 'zmcp_note_text.dtel.mjs', 'mandt.dtel.mjs'], ['zmcp_note.tabl', 'zmcp_note_text.dtel']), ['zmcp_note.tabl.mjs', 'zmcp_note_text.dtel.mjs'], 'the DDIC modules of the sandbox\'s own objects');
   const init = [
     'export async function initializeABAP() {',

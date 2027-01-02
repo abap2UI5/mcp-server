@@ -103,6 +103,10 @@ test('frameworkLintConfig retargets app-template\'s config at the sandbox with t
   assert.equal(cfg.rules.check_syntax, true);
   assert.equal(cfg.rules.object_naming.clas, '^[ZY]', 'the customer namespace, like the corpus config');
   assert.equal(cfg.rules.object_naming.patternKind, 'required');
+  // what deploy_folder writes is an allowed type under the template's rules, and only under those
+  const types = '{"rules":{"allowed_object_types":{"allowed":["CLAS","DEVC","INTF","TABL"]}}}';
+  assert.deepEqual(frameworkLintConfig(types).rules.allowed_object_types.allowed, ['CLAS', 'DEVC', 'INTF', 'TABL', 'DTEL', 'DOMA', 'TTYP']);
+  assert.deepEqual(frameworkLintConfig(types, { keepNaming: true }).rules.allowed_object_types.allowed, ['CLAS', 'DEVC', 'INTF', 'TABL'], 'a project decides for itself');
   // a template without object_naming stays without it
   assert.equal(frameworkLintConfig('{"rules":{}}').rules.object_naming, undefined);
 });
@@ -170,6 +174,8 @@ test('the CI runner reads the project\'s framework pin, collects classes, interf
     // a table and a data element are their XML alone
     fs.writeFileSync(path.join(root, 'src', 'zmcp_note.tabl.xml'), '<x/>');
     fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_note_text.dtel.xml'), '<x/>');
+    fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_status.doma.xml'), '<x/>');
+    fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_tab.ttyp.xml'), '<x/>');
     const objects = collectObjects([path.join(root, 'src')]).sort((a, b) => a.name.localeCompare(b.name));
     assert.deepEqual(objects.map((o) => [o.name, o.type, o.testclasses, o.files.map((f) => f.name).sort()]), [
       ['zcl_a', 'clas', true, ['zcl_a.clas.abap', 'zcl_a.clas.testclasses.abap', 'zcl_a.clas.xml']],
@@ -177,9 +183,11 @@ test('the CI runner reads the project\'s framework pin, collects classes, interf
       ['zif_x', 'intf', false, ['zif_x.intf.abap', 'zif_x.intf.xml']],
       ['zmcp_note', 'tabl', false, ['zmcp_note.tabl.xml']],
       ['zmcp_note_text', 'dtel', false, ['zmcp_note_text.dtel.xml']],
+      ['zmcp_status', 'doma', false, ['zmcp_status.doma.xml']],
+      ['zmcp_tab', 'ttyp', false, ['zmcp_tab.ttyp.xml']],
     ]);
     fs.rmSync(path.join(root, 'src', 'zmcp_note.tabl.xml'));
-    fs.rmSync(path.join(root, 'src', 'sub', 'zmcp_note_text.dtel.xml'));
+    for (const f of ['zmcp_note_text.dtel.xml', 'zmcp_status.doma.xml', 'zmcp_tab.ttyp.xml']) fs.rmSync(path.join(root, 'src', 'sub', f));
 
     // written under the sandbox's name gate: a namespaced object or one that is there twice is refused, the rest copied as it is
     fs.writeFileSync(path.join(root, 'src', '#ns#cl_y.clas.abap'), 'CLASS /ns/cl_y');

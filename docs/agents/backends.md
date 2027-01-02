@@ -216,8 +216,11 @@ serves as before. The workspace (`A2UI5_MCP_WORKSPACE`, default
   `migrate_report { deploy: true }` brings abap-cloud-gui's variant and
   layout stores (`z2ui5_cgui_var`, `z2ui5_cgui_lay`, the default stores
   since its PR #8), and `abap2ui5-unit` brings a project's tables
-  (`<name>.tabl.xml` / `<name>.dtel.xml`, their XML alone). They are
-  transpiler input (`transpileConfig` input_filter `clas|intf|tabl|dtel`),
+  (`<name>.tabl.xml` / `<name>.dtel.xml`, their XML alone) - with the
+  domains and table types (`.doma.xml`, `.ttyp.xml`): abapGit leaves the
+  type out of a data element that has a domain, and the transpile fails on a
+  field without one. They are transpiler input (`transpileConfig`
+  input_filter `clas|intf|tabl|dtel|doma|ttyp`),
   their `*.tabl.mjs` / `*.dtel.mjs` (the `abap.DDIC` registrations) are dev
   modules, and the transpiler's init.mjs - thrown away with the staging -
   holds their `sqlite.push(\`CREATE TABLE ...\`)`: `tableSchema` takes the

@@ -51,6 +51,18 @@ test('folderObjects takes classes with their includes, interfaces and tables, an
   }
 });
 
+test('folderObjects takes the domains and table types the data elements, tables and classes are typed with', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-fold-ddic-'));
+  try {
+    for (const f of ['zord_status.doma.xml', 'zord_status.dtel.xml', 'zord_head.tabl.xml', 'zord_head_t.ttyp.xml']) fs.writeFileSync(path.join(base, f), '<abapGit/>');
+    const { objects, skipped } = folderObjects(base);
+    assert.deepEqual(objects.map((o) => `${o.name}.${o.type}`).sort(), ['zord_head.tabl', 'zord_head_t.ttyp', 'zord_status.doma', 'zord_status.dtel']);
+    assert.deepEqual(skipped, [], 'a skipped domain left its data element without a type, and the build failed on the table');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('folderObjects refuses what is not a folder, skips symbolic links, and refuses a file that is there twice', () => {
   const base = project();
   try {

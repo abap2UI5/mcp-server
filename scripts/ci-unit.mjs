@@ -93,16 +93,16 @@ export { frameworkPinOf };
 /* A file of an ABAP object the way abapGit names it:
  * `<name>.<clas|intf>[.<include>].<abap|xml>` - the source, the XML sidecar
  * and a class's includes (testclasses, locals_imp, locals_def, macros) - or
- * `<name>.<tabl|dtel>.xml`, a database table (or structure) and a data
- * element, which are their XML alone. The backend creates a deployed
+ * `<name>.<tabl|dtel|doma|ttyp>.xml`, a database table (or structure), a data
+ * element, a domain and a table type, which are their XML alone. The backend creates a deployed
  * transparent table at boot, so a class under test can read and write it. */
-const OBJECT_FILE = /^([^.\s]+)\.(clas|intf|tabl|dtel)(?:\.([a-z_]+))?\.(abap|xml)$/i;
-const XML_ONLY = new Set(['tabl', 'dtel']);
+const OBJECT_FILE = /^([^.\s]+)\.(clas|intf|tabl|dtel|doma|ttyp)(?:\.([a-z_]+))?\.(abap|xml)$/i;
+const XML_ONLY = new Set(['tabl', 'dtel', 'doma', 'ttyp']);
 
-/** Every class, interface, table and data element under the paths, each
+/** Every class, interface and dictionary object under the paths, each
  *  with all of its files: `{ name, type, files: [{ path, name }],
  *  testclasses, conflict? }`. An object is there when its source
- *  (`<name>.<type>.abap`; `<name>.<tabl|dtel>.xml`) is; `conflict`
+ *  (`<name>.<type>.abap`; `<name>.<tabl|dtel|doma|ttyp>.xml`) is; `conflict`
  *  says it is there twice. */
 export function collectObjects(paths) {
   const objects = new Map();
