@@ -13,7 +13,7 @@ import path from 'node:path';
 import { SourceMap } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  parseUnitOutput, runUnitTests, keepGoingRunner, filteredRunner, methodSelector, statementStart, abapPosition,
+  parseUnitOutput, runUnitTests, timedOutIn, keepGoingRunner, filteredRunner, methodSelector, statementStart, abapPosition,
   RUNNER_LOOP, METHOD_LOOP, FAILED_MARK, FAILED_END,
 } from '../lib/runtime.mjs';
 import { failureText } from '../lib/unit.mjs';
@@ -185,6 +185,15 @@ test('parseUnitOutput: a class_teardown that throws after its tests ran; an end 
   ].join('\n'), 1, { keepGoing: true });
   assert.deepEqual(res.failures.map((f) => [f.object, f.method]), [['ZCL_A', 'class_teardown'], ['ZCL_B', 'x']]);
   assert.match(res.failures[1].error, /killed mid-report/);
+});
+
+test('timedOutIn names the test a killed run was in', () => {
+  const failed = (method) => [`${FAILED_MARK}["ZCL_A","ltcl_a","${method}"]`, 'Error: x', FAILED_END];
+  const out = ['ZCL_A: running ltcl_a->one', 'ZCL_A: running ltcl_a->two', ...failed('two'), 'ZCL_A: running ltcl_a->off, skipped due to configuration', 'ZCL_A: running ltcl_a->forever'];
+  assert.equal(timedOutIn(`${out.join('\n')}\n`, { keepGoing: true }),
+    'The last test that started is ZCL_A ltcl_a->forever - look for an endless loop in it, or in the setup of the test after it; 2 test(s) ran before it, failed: ZCL_A ltcl_a->two');
+  assert.match(timedOutIn(out.slice(0, 5).join('\n'), { keepGoing: true }), /->two, which failed - its teardown, or the setup of the test after it, did not end; 1 test\(s\)/);
+  assert.equal(timedOutIn('booting\n', { keepGoing: true }), '', 'no test started: nothing to name');
 });
 
 test('parseUnitOutput: the wrapped runner\'s crash is nobody\'s test; the generated runner\'s still is', () => {
