@@ -44,7 +44,7 @@ test('save_to writes the pictures into the folder named, creating it - and nothi
   for (const w of written) assert.equal(fs.readFileSync(w).length, 4);
   assert.deepEqual(fs.readdirSync(base), ['docs'], 'nothing outside the folder');
   fs.writeFileSync(path.join(base, 'file'), '');
-  assert.throws(() => saveShots(path.join(base, 'file'), [{ name: 'a.png', base64: PNG }]));
+  assert.throws(() => saveShots(path.join(base, 'file'), [{ name: 'a.png', base64: PNG }]), /save_to names .*, which is a file, not a folder/);
   assert.throws(() => saveShots('  ', []), /save_to is a folder/);
 });
 
