@@ -113,7 +113,9 @@ context in `sessions` (at most `MAX_SESSIONS`, closed after
 `SESSION_IDLE_MS` idle and by `closeAppContexts`, i.e. every backend stop):
 the next call passes `browser_session` instead of `class_name`, and its error
 log starts empty while the listeners wired at the boot follow it
-(`state.errors`).
+(`state.errors`). Calls on one session take turns (`takeTurn`; a `close` waits
+like any other), the idle clock stands still while one runs, and a cancel of
+the running one closes the page and with it the session.
 
 The browser tools wait on the backend, not on the clock: `trackRequests`
 counts the backend requests of the page in flight, `quietAfter` (the one
