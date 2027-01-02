@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { outProblem, clearSite, bundleOptions, SITE_MARKER, STATIC_TOOLS, ENCODED_PATHS } from '../lib/static-build.mjs';
+import { outProblem, startSite, bundleOptions, SITE_MARKER, STATIC_TOOLS, ENCODED_PATHS } from '../lib/static-build.mjs';
 
 test('the site folder: new, empty or an earlier build_static\'s - never the project or a folder of somebody\'s own', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'static-'));
@@ -33,14 +33,50 @@ test('the site folder is emptied before it is written, whatever its marker says 
   fs.writeFileSync(path.join(base, 'victim'), 'mine');
   fs.writeFileSync(path.join(site, SITE_MARKER), 'not json');
   fs.symlinkSync(path.join(base, 'victim'), path.join(site, 'index.html'));
-  clearSite(site, ['resources']);
-  assert.deepEqual(fs.readdirSync(site), ['resources']);
-  clearSite(site);
-  assert.deepEqual(fs.readdirSync(site), []);
+  startSite(site);
+  assert.deepEqual(fs.readdirSync(site), [SITE_MARKER]);
   assert.equal(fs.readFileSync(path.join(base, 'victim'), 'utf8'), 'mine');
-  clearSite(path.join(base, 'new'));
+  startSite(path.join(base, 'new'));
   assert.ok(fs.statSync(path.join(base, 'new')).isDirectory());
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('a build that stopped leaves a folder the next one may write, and the changes against the last finished one', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'static-'));
+  const project = path.join(base, 'src');
+  const site = path.join(base, 'my site');
+  fs.mkdirSync(project);
+  startSite(site);
+  fs.writeFileSync(path.join(site, 'app.js'), 'half');
+  assert.equal(outProblem(site, project), null, 'the unfinished build is known as one');
+  const marker = () => JSON.parse(fs.readFileSync(path.join(site, SITE_MARKER), 'utf8'));
+  assert.equal(marker().files, undefined, 'nothing was finished yet');
+  // a finished build, then one that stops: what the finished one wrote is still what is compared
+  const previous = { files: { 'app.js': 'aa' }, builtAt: '2027-01-01T00:00:00.000Z', ui5Key: 'k', ui5Report: { files: 1 } };
+  fs.mkdirSync(path.join(site, 'resources'));
+  startSite(site, { previous });
+  assert.deepEqual(marker().files, previous.files);
+  assert.equal(marker().ui5Key, undefined, 'its UI5 is gone, and a half collected one must not pass for it');
+  assert.deepEqual(fs.readdirSync(site), [SITE_MARKER]);
+  fs.mkdirSync(path.join(site, 'resources'));
+  startSite(site, { previous, keepUi5: true });
+  assert.equal(marker().ui5Key, 'k');
+  assert.ok(fs.existsSync(path.join(site, 'resources')));
+});
+
+test('a repository in the site folder outlives a rebuild, and an empty one may be built into', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'static-'));
+  const project = path.join(base, 'src');
+  const site = path.join(base, 'pages');
+  fs.mkdirSync(project);
+  fs.mkdirSync(path.join(site, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(site, '.git', 'HEAD'), 'ref: refs/heads/gh-pages\n');
+  assert.equal(outProblem(site, project), null);
+  startSite(site);
+  fs.writeFileSync(path.join(site, 'app.js'), 'old');
+  startSite(site, { previous: { files: {} } });
+  assert.ok(fs.existsSync(path.join(site, '.git', 'HEAD')));
+  assert.ok(!fs.existsSync(path.join(site, 'app.js')));
 });
 
 test('the bundle: the Node stand-ins, the names kept for RTTI, the start class upper case', () => {
