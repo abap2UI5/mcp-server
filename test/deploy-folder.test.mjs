@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { folderObjects, objectsMatcher } from '../lib/runtime.mjs';
+import { folderObjects, issueList, objectsMatcher } from '../lib/runtime.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = 'CLASS zcl_fold_app DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.\nCLASS zcl_fold_app IMPLEMENTATION.\nENDCLASS.\n';
@@ -115,6 +115,18 @@ async function withServer(base, fn) {
     await client.close();
   }
 }
+
+test('a finding names its file, unless it is in the source of the one class linted', () => {
+  const issue = (file) => ({ key: 'check_subrc', description: 'Check sy-subrc', file, start: { row: 8, col: 5 } });
+  assert.deepEqual(issueList([issue('/ws/sandbox/zcl_a.clas.locals_imp.abap'), issue('C:\\ws\\sandbox\\zif_b.intf.abap')]), [
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zcl_a.clas.locals_imp.abap', line: 8 },
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zif_b.intf.abap', line: 8 },
+  ]);
+  assert.deepEqual(issueList([issue('/ws/sandbox/zcl_a.clas.abap'), issue('/ws/sandbox/zcl_a.clas.testclasses.abap')], 'zcl_a.clas.abap'), [
+    { rule: 'check_subrc', message: 'Check sy-subrc', line: 8 },
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zcl_a.clas.testclasses.abap', line: 8 },
+  ]);
+});
 
 test('deploy_folder writes every object into the sandbox, names the apps, and replaces an object whole', async () => {
   const base = project();
