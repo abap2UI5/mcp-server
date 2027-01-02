@@ -157,11 +157,15 @@ and not deployed are refused with the tool to run, before a browser or a
 roundtrip; *changed since the build* starts and is said (`staleBuild`; beside
 the snapshot in `app_start`, whose JSON is a contract). Absence is decided by
 the class's module in the output, never by `app_list`, which misses a class
-that inherits `z2ui5_if_app`. Staleness is a comparison of dates, and a build
-that finds nothing changed writes no output: `noteUnchanged` (`lib/build.mjs`)
-records its start beside the marker, or a class deployed again with the same
-text would be stale for good. Do not touch `init.mjs` for that - the checkout's
-build record and the module cache hang on its date.
+that inherits `z2ui5_if_app`. Staleness is a comparison of text, not of dates:
+every build that ends well leaves the digests of the sandbox files it read
+beside the marker (`noteBuilt`, `lib/build.mjs`), and `changedSinceBuild`
+compares them with the sandbox - by dates, a class deployed while a build ran
+counted as built, and one deployed again with the same text as changed for
+good. An output another program built has no such note, and then the dates
+decide. An app is also older when a sandbox object it uses changed (a helper
+class, an interface, a table). Do not touch `init.mjs` for any of it - the
+checkout's build record and the module cache hang on its date.
 
 ## The addon BSPs
 
