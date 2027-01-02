@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { locate, performAction, settle, trackRequests, watchUi5, ui5LoadReport, bootOrUi5Failure } from '../lib/runtime.mjs';
-import { actionError } from '../lib/browser.mjs';
+import { actionError, createErrorLog, noteOverlay } from '../lib/browser.mjs';
 import { parseActions } from '../lib/interact.mjs';
 
 const PAGE = `<!doctype html><html><body>
@@ -298,4 +298,36 @@ test('ui5LoadReport: nothing failed is nothing to say; a booted app is a note, o
   assert.match(offline.error, /A2UI5_MCP_OFFLINE is set/);
   // UI5 there and the app still not booted: the app's own failure, not UI5's
   assert.equal(ui5LoadReport({ booted: false, sapLoaded: true, failed: theme }).error, null);
+});
+
+/* An event that dumps opens the framework's error overlay. interact_app said
+ * "backend HTTP 500 for /", and a later call on the kept session read values
+ * out of the dead page and was ok. */
+test('the error overlay an action opened is reported with the exception\'s text, once per call', async (t) => {
+  const browser = await browserOrNull();
+  if (!browser) {
+    t.skip('no Chromium for Playwright on this machine');
+    return;
+  }
+  const page = await browser.newPage();
+  try {
+    // the overlay's markup as core/ErrorView.js of the framework renders it
+    await page.setContent(`<button id="boom" onclick="document.getElementById('dlg').style.display='block'">Boom</button>
+<div id="dlg" class="sapMDialog z2ui5ErrorDialog" style="display:none"><h1 id="dlg-title">Application Error</h1>
+<div class="z2ui5ErrorMessage">Request failed in app ZCL_X, event BOOM</div><div class="z2ui5ErrorMessage">Division by zero.</div><button>Restart</button></div>`);
+    const app = { page, errors: createErrorLog(), overlay: null };
+    assert.equal(await noteOverlay(app), false);
+    assert.equal(app.errors.length, 0);
+    await page.click('#boom');
+    assert.equal(await noteOverlay(app), true);
+    assert.equal(await noteOverlay(app), true);
+    const said = ['the app stopped - the frontend shows its error dialog "Application Error": Request failed in app ZCL_X, event BOOM - Division by zero.'];
+    assert.deepEqual(app.errors.list(), said, 'said once, not per look');
+    // the next call of a kept session starts with an empty log
+    Object.assign(app, { errors: createErrorLog(), overlay: null });
+    await noteOverlay(app);
+    assert.deepEqual(app.errors.list(), said);
+  } finally {
+    await browser.close().catch(() => {});
+  }
 });

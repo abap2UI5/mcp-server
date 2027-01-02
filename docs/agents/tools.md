@@ -232,7 +232,9 @@ shows its own dialog (core/ErrorView.js, class `z2ui5ErrorDialog`), with UI5
 up and controls rendered: the boot check alone (`waitForBoot`, more than
 three controls) counted that as booted, and run_app answered `ok: true` on
 a picture of the error. `openApp` looks for the overlay after the boot
-settled (`FATAL_PROBE`) and reports its text as an error; `ui5LoadReport`
+settled (`noteOverlay`, `FATAL_PROBE`) and reports its text as an error,
+and `interactApp` after every action - an event that dumps opens it too;
+`ui5LoadReport`
 also makes a UI5 module answered 404 an error that names it. Both kept
 apart from `booted`, which still says whether UI5 came up.
 
