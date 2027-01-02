@@ -336,3 +336,31 @@ test('abap2ui5-flow: a flow of a class the build does not hold says so and start
   assert.equal(ok.ok, true, 'the other flows are replayed');
   assert.deepEqual(started, ['ZCL_FLIGHTS']);
 });
+
+test('a flow recorded before a layout cell was described replays: its null COL<n> states nothing, the other columns still count', async () => {
+  const essenceOf = (rows) => essence({ tables: [{ path: '/T', rowCount: rows.length, rows }] });
+  const old = essenceOf([{ ID: '1', COL2: null }, { ID: '2', COL2: null }]);
+  assert.deepEqual(compareEssence(old, essenceOf([{ ID: '1', NAME: 'a' }, { ID: '2', NAME: 'b' }])), []);
+  assert.equal(compareEssence(old, essenceOf([{ ID: '1', NAME: 'a' }, { ID: '3', NAME: 'b' }])).length, 1, 'another ID is a change');
+  assert.equal(compareEssence(essenceOf([{ ID: '1', NAME: null }]), essenceOf([{ ID: '1' }])).length, 1, 'a named column gone is one too');
+  // the row a step acted on, found by what was recorded of it
+  const acted = [];
+  const client = {
+    async start() {
+      return { session: 'S', actions: [{ event: 'DEL', scope: 'row', table: 't1' }], tables: [{ id: 't1', path: '/T', rowCount: 2, rows: [{ ID: '1', NAME: 'a' }, { ID: '2', NAME: 'b' }] }] };
+    },
+    async act(session, { row }) {
+      acted.push(row);
+      return { session };
+    },
+  };
+  const res = await runFlow(client, { flowVersion: FLOW_VERSION, app: 'Z', steps: [{ event: 'DEL', rowIs: { ID: '2', COL2: null } }] });
+  assert.deepEqual([res.ok, acted], [true, [1]]);
+});
+
+test('a model table shown as a list and as tiles is the list\'s rows, whichever comes last', () => {
+  const list = { path: '/T', control: 'sap.m.List', rowCount: 1, rows: [{ TITLE: 'a' }] };
+  const tiles = { path: '/T', control: 'sap.m.FlexBox', rowCount: 1, rows: [{ KEY: 'k' }] };
+  for (const tables of [[list, tiles], [tiles, list]]) assert.deepEqual(essence({ tables }).tables['/T'].rows, [{ TITLE: 'a' }]);
+  assert.deepEqual(essence({ tables: [tiles] }).tables['/T'].rows, [{ KEY: 'k' }]);
+});
