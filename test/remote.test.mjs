@@ -329,6 +329,35 @@ test('a refresh takes out the files the repository no longer lists, and keeps th
  * view builds - an improvement, never a precondition: a mirror carries it
  * when the repository has it, goes without when it does not, and a refresh
  * that no longer finds it takes the old copy away. */
+/* Another server of the same user reads the mirror while this one refreshes
+ * it: fs.writeFileSync truncates first, and the reader got an empty guide.
+ * Pinned by where each write goes: never to the file itself. */
+test('a refresh never writes a file in place another server may be reading', withEnv(async (t) => {
+  const files = (v) => Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `${v} of ${rel}`]));
+  const leftovers = (root) => fs.readdirSync(root, { recursive: true }).filter((f) => String(f).endsWith('.tmp'));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files('old')) });
+  const visible = [...REMOTE_FILES.corpus, MARKER].map((rel) => path.join(root, rel));
+  const written = [];
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (at, ...rest) => {
+    written.push(String(at));
+    return write(at, ...rest);
+  });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files('new')), force: true })).fetched);
+  t.mock.restoreAll();
+  assert.equal(written.length, visible.length);
+  assert.deepEqual(written.filter((at) => visible.includes(at)), [], 'written in place');
+  for (const rel of REMOTE_FILES.corpus) assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), `new of ${rel}`);
+  assert.deepEqual(leftovers(root), [], 'a temporary file stayed');
+
+  // a rename that is refused (Windows, a file held open) still refreshes the mirror
+  t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files('third')), force: true })).fetched);
+  t.mock.restoreAll();
+  for (const rel of REMOTE_FILES.corpus) assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), `third of ${rel}`);
+  assert.deepEqual(leftovers(root), []);
+}));
+
 test('an optional mirror file is carried when it is there and never costs the mirror', withEnv(async () => {
   assert.deepEqual(REMOTE_OPTIONAL.corpus, ['catalogue-derived.json']);
   assert.deepEqual(REMOTE_OPTIONAL.samples, ['catalogue-derived.json']);

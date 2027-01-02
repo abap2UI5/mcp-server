@@ -58,7 +58,8 @@ Four rules, each pinned by `test/remote.test.mjs` and
   mirror the stale copy stands in (`stale: true`); without one the tool
   degrades with its usual message plus the reason (`remoteStatus`). A
   half-fetched mirror is never written: every file arrives first, then all of
-  them are written, then the marker. A failure is the answer for
+  them are written - each beside its place and renamed over it, because the
+  user's other servers read the same files meanwhile - then the marker. A failure is the answer for
   `FAILURE_BACKOFF_MS` (3 min) before the download is tried again - every
   tool call hydrates, and a network that swallows requests cost each call
   the 20 s fetch timeout once more - and the wait doubles with each
