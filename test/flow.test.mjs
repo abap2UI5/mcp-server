@@ -364,3 +364,25 @@ test('a model table shown as a list and as tiles is the list\'s rows, whichever 
   for (const tables of [[list, tiles], [tiles, list]]) assert.deepEqual(essence({ tables }).tables['/T'].rows, [{ TITLE: 'a' }]);
   assert.deepEqual(essence({ tables: [tiles] }).tables['/T'].rows, [{ KEY: 'k' }]);
 });
+
+test('a step whose event tiles and a list both fire goes to the one that has the recorded row', async () => {
+  const acted = [];
+  const client = {
+    async start() {
+      return {
+        session: 'S',
+        actions: [{ id: 'a1', event: 'OPEN', enabled: true, scope: 'row', table: 't1' }, { id: 'a2', event: 'OPEN', enabled: true, scope: 'row', table: 't2' }],
+        tables: [{ id: 't1', path: '/T', rowCount: 2, rows: [{ K: 'k0' }, { K: 'k1' }] }, { id: 't2', path: '/T', rowCount: 2, rows: [{ A: 'a0' }, { A: 'a1' }] }],
+      };
+    },
+    async act(session, { event, row }) {
+      acted.push([event, row]);
+      return { ...(await this.start()), session };
+    },
+  };
+  const replay = (rowIs) => runFlow(client, { flowVersion: FLOW_VERSION, app: 'Z', steps: [{ event: 'OPEN', rowIs }] });
+  assert.equal((await replay({ A: 'a1' })).ok, true, 'recorded while the tiles were no table');
+  assert.equal((await replay({ K: 'k1' })).ok, true);
+  assert.deepEqual(acted, [['a2', 1], ['OPEN', 1]]);
+  assert.match((await replay({ A: 'gone' })).steps[1].error, /is not in the table any more/);
+});
