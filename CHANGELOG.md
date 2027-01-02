@@ -92,6 +92,337 @@
   `server.json` (`docs/agents/environment.md`, `check:server-json --sync`);
   `test/tool-surface.test.mjs` holds `AGENTS.md` to a budget and to naming
   every page.
+- **A project's symbolic links are not followed out of it.** The folder tools
+  skip links while walking, but a table's rows (`data/<table>.tabu.json`) and
+  the includes beside a class `file` are found by name and were read wherever a
+  link pointed. Rows that leave the project are refused now, and an include has
+  to be a `.abap` source by its target's name too. `test_data`, `save_to` and
+  `flow_record` no longer write through a link. A project or package folder
+  that is itself reached through a link works as before.
+- **`build_static` can be repeated after a build that stopped, and leaves `.git`
+  alone.** The marker of an earlier build was written last, so a self-contained
+  build whose UI5 crawl failed left a folder the repeat refused as somebody
+  else's. It is the first file now, and `changes` stays against the last
+  finished build. A rebuild also deleted a repository made in the site folder -
+  the one committed for GitHub Pages; it stays, and a folder holding only `.git`
+  may be built into. Everything else in the folder goes, also when the marker
+  cannot be read.
+- **The pull-request preview comments on Y classes and says why something
+  failed.** One changed app named `y*` refused the whole manifest, so the pull
+  request got no comment. A failed build was "the build failed: " with nothing
+  after it; the comment and the job's log carry the error line now. An app that
+  started with an error shows the error beside its picture, as code - it is the
+  pull request's text in the bot's comment, where a link, a mention or a `|` took
+  effect. Changed apps past the first ten are counted instead of dropped.
+- **A failed ABAP Unit assertion says what it compared.** `run_unit_tests` and
+  `abap2ui5-unit` printed the runtime's exception object whole, with the message
+  and the two values last, and cut it at 2,000 characters - a test that asserts
+  through a helper or two lost them. The error starts with them now
+  (`kernel_cx_assert: the sum - expected '4', actual '3'`), followed by the
+  stack; an exception class's own attributes and its `previous` stay.
+- **`abap2ui5-unit` fails on a path that is not there.** A misspelt or renamed
+  path beside a good one was left out without a word: its tests did not run and
+  the job was green on the other folder's. It is exit 2 now, before anything is
+  installed - a workflow that lists a path it no longer has turns red.
+- **`save` in `interact_app` writes the PDF an app shows.** The framework's page
+  carries `connect-src 'self'`, so an iframe may show a `data:` or `blob:`
+  document but a script may not fetch it, and the step ended in "Failed to
+  fetch". A `data:` URI is decoded in the server and a `blob:` URL taken as a
+  download; a backend URL is fetched in the page as before.
+- **A failed `interact_app` step says what held the element back.** A control
+  that was disabled, hidden, read-only or behind an open dialog was reported as
+  "no element with the id ...", with the advice to give it the id it already had.
+  A drag names its missing target, a `wait` its own `ms`, and a `screenshot` step
+  of an absent element ends at `action_timeout_ms` instead of 30 s.
+- **An event that dumps is reported with the exception's text.** `interact_app`
+  said only "backend HTTP 500 for /"; the class, the event and the exception
+  stood in the error dialog in the picture. The dialog is looked for after every
+  action and its whole text reported, and a later call on a kept session whose
+  app has stopped is no longer `ok`.
+- **`a11y` no longer reports controls that Tab and labels do reach.** The Tab walk
+  took a Calendar's several stops for the end of the page, gave up after 120
+  stops and counted the page behind an open dialog, and each control it had not
+  reached became a finding. What a walk cut at 300 stops did not reach is
+  `keyboardUnchecked`, and an open dialog is checked on its own (`dialogOpen`).
+  Inner controls of a StepInput or FacetFilter, the other radio buttons of a
+  group and breadcrumb links are left out.
+- **A pinned GitHub mirror no longer shares its directory with other refs.**
+  The cache is per user and `A2UI5_MCP_REMOTE_REF` per server: two servers with
+  different pins refetched the mirror at every call and now and then answered
+  from each other's ref, and a pin to a ref that does not exist answered from
+  the `main` cached there without a word. Each pinned ref has its own directory
+  now (`abap2UI5@1.152.0`), and a ref GitHub does not have is an error that
+  names the variable and the ref.
+- **A refresh of the GitHub mirror no longer shows another server a cut-off
+  file.** The mirror is shared by every server of the user, and one reading the
+  guide while another refreshed it could read it empty and answer "nothing in
+  the guide matches". Files are written beside their place and renamed over it.
+- **A network's sign-in page is no longer mirrored as the guide.** A captive
+  portal answers HTTP 200 with HTML; the mirror stored it as the guide and the
+  catalogues, and for a day the knowledge tools answered "nothing matches". It
+  counts as a failed download now: the copy that was there stays, and the
+  message says what came instead.
+- **A failed mirror download says why.** Node's "fetch failed" hid the reason.
+  The message names the address and the reason, and the switch that helps:
+  `NODE_USE_ENV_PROXY=1` (Node does not use `HTTPS_PROXY` without it) or
+  `NODE_EXTRA_CA_CERTS`.
+- **A system with a pinned certificate answers on its second connection too.**
+  With `A2UI5_MCP_SYSTEM_CERT_SHA256` set, every connection after the first was
+  refused as "not the pinned one: it presented SHA-256 (none)" until the server
+  was restarted: node resumed the TLS session, and a resumed session carries no
+  certificate to compare. Pinned requests keep no TLS session now.
+- **A cancelled `system_write_class` leaves no lock behind, and a lost answer is
+  not "nothing was written".** A cancel while the lock was being answered left
+  the class locked with a handle nobody had read; the lock request is no longer
+  cancellable, and a cancel that comes meanwhile unlocks without writing. A
+  source the system may have saved but never confirmed is named in
+  `maybeWritten`, and a create or a lock whose answer was lost says what may
+  exist on the system.
+- **A logon page in the place of an ADT answer is an error, not a success.** An
+  ICF node with a form logon, or a gateway, answers ADT requests with HTML and
+  a 200; `system_activate` read that as `activated: true`, `system_unit_tests`
+  as `ok`, `app_list` as "no class matches". Each now says that a logon page
+  answered and what the ADT services must accept.
+- **Parallel calls after a 503 no longer send a wrong password several times.**
+  Requests go one at a time until the system accepted the logon, because SAP
+  locks a user after a few failures - but any answer except a 401 counted as
+  accepted, so a 503 of a starting system let every parallel call send the
+  wrong password. Only a 2xx counts now.
+- **`system_write_class` says when a class it left as it was is still
+  inactive.** Called again with the same source it answered only "already has
+  this source", which read as done while the system ran the old version; it adds
+  `active: false` and names `system_activate`. An activation that reports no
+  error but lists inactive objects says what that means.
+- **A folder's domains and table types are deployed with it.** `deploy_folder`,
+  `verify_project`, `build_static` and `abap2ui5-unit` skipped `.doma.xml` and
+  `.ttyp.xml`; abapGit leaves the type out of a data element that has a domain,
+  so a table with such a field failed the lint and stopped the build ("is
+  VoidType"). Without a project config the lint also refused every data element
+  ("Object type DTEL not allowed"); the types these tools deploy are allowed
+  there now.
+- **A lint finding names the file it is in.** `deploy_folder` and
+  `verify_project` listed a message and a line over all objects of the folder,
+  and nothing said which one. Each finding carries `file`, left out only where
+  it is the source of the one class linted.
+- **The apps of a folder are found by what ABAP says, not by one spelling.**
+  `deploy_folder`, `verify_project` and `build_static` missed an app with a
+  chained `INTERFACES:` and every app that inherits `z2ui5_if_app` from a base
+  class of the project, and took the abstract base class for the app to boot.
+  `deploy_app` of such a subclass names the superclass and the folder tools.
+- **The local classes beside a class file are deployed with it.** `deploy_app`,
+  `lint_abap` and `verify_app` read `file` with its test include only, so a
+  class using a local class of its `.clas.locals_imp.abap` linted clean and then
+  failed at the boot ("Void type: LCL_VIEW"). `locals_def`, `locals_imp` and
+  `macros` come along, named as `includesFrom`; one the class no longer has is
+  taken out of the sandbox.
+- **A flow whose step shows "Saved at <time>" replays green on the unchanged
+  app.** A message whose text differed between the three recording runs was
+  dropped whole, and the file then asserted that none comes: every replay
+  failed. Only the text is dropped now (`notAsserted: messages.text`); the
+  message must still come, and an extra one still fails the step. Record such a
+  flow again.
+- **A flow finds its row again when the row holds a timestamp or a generated
+  key.** `rowIs` was the whole row of the first recording run, so a list with
+  such a column failed every replay with "the row this step acted on is not in
+  the table any more". It keeps the cells all three runs agreed on, with the
+  index beside them where they fit several rows.
+- **A recorded flow names fields by model path and actions by event name,
+  whatever the step said.** `flow_record` wrote the ids of `app_act` (`f2`,
+  `a3`) into the file, and they are per snapshot: with one new button before
+  Save the replay pressed the new one, and could pass. Where several actions
+  share the event name, `actionIs` (label, arguments, table) tells them apart,
+  and a replay says when that action is gone. A step with a key `app_act` does
+  not know is refused instead of recorded as a step that presses nothing. Flows
+  recorded with ids should be recorded again.
+- **One flow file with bad `params` fails alone.** It ended the whole replay -
+  `flow_run` on a folder and `abap2ui5-flow` - with a sentence that named no
+  file and without the results of the other flows. And `abap2ui5-flow --flows`
+  without a folder is an error instead of the project's own folder.
+- **Submitting an Adaptive Card fires the button that was pressed when several
+  share one event.** `cardSubmitToAct` passed on the event name alone, and
+  `app_act` takes the first action of that name: with a `SORT` button for ASC
+  and one for DESC, "Down" sorted up. The arguments in the payload now tell
+  which one it was; a payload without arguments maps to the event name as
+  before.
+- **`abap2ui5-flow` names the class the build does not hold.** A flow whose
+  class is in none of the folders the bin was given was started anyway and
+  failed with an HTTP 500 and the framework's exception chain. It fails with
+  the sentence `flow_run` gives, plus the folders that were deployed.
+- **The knowledge searches take a question as it is asked.** `examples`,
+  `docs_search`, `capabilities`, `api_reference`, `pitfalls` and `app_guide`
+  need every word of a query to match, so "how", a plural ("popups") or a pasted
+  call (`client->popup_destroy( )`, `sap/m/Dialog`) was enough to find nothing.
+  Filler words, the receiver and punctuation are dropped now, and a plural is
+  read as its singular. A miss names the `closest` entries with the terms they
+  carry and says which words occur nowhere; `capabilities` says that no entry
+  is not a "no".
+- **`docs_search` puts the page about the question first.** Pages that carry
+  every term somewhere tied, and the tie went by path: "how do I show a popup"
+  answered `advanced/` pages that mention the words, and the popup chapter was
+  not among the first. The page whose title or file name, then headings, carry
+  more of the terms comes first now.
+- **A search for a name that left abap2UI5 answers its replacement.**
+  `api_reference { query: "_bind_edit" }`, `examples { query:
+  "z2ui5_cl_xml_view" }` and `addons { query: "z2ui5_cl_pop_to_confirm" }` found
+  nothing and did not say why. On a miss they answer `removed` with what to
+  write instead, from the documentation's list of deprecations.
+- **A table cell is written to the property it is bound to.** `app_act` wrote it
+  under its column name: a second column of the same property (`QTY_2`) sent a
+  component the ABAP does not have and the value was lost silently. A cell of a
+  structure in the row (`/T_TAB/0/ADR/CITY`) was "no field", and of two tables
+  over the same rows only the first was looked at.
+- **The snapshot describes what any control repeats per row.** Tiles in a
+  FlexBox, a Carousel, Breadcrumbs, a bound IconTabBar or a PlanningCalendar
+  were walked as if their template stood on the screen once: no data, and a
+  press that asked for `row` and then refused it. Each is a table now, with row
+  actions and editable cells. A table cell that is an HBox or VBox shows the
+  controls inside it instead of `COL<n>: null`, and a button of a list inside a
+  row asks for its argument instead of sending an empty one. A flow recorded on
+  such a screen may need recording again.
+- **Both ends of a range and a bound tab can be filled.** `app_act` refused the
+  second value of a RangeSlider or DateRangeSelection with "no field", and the
+  `selectedKey` of an IconTabBar was not offered at all, so its `select` event
+  ran on the tab that was open before. Each is a field now (`<label> (to)`,
+  `selected tab`).
+- **The values of a detail screen are in the snapshot's texts.** The rows of a
+  static list, a tile's header, a NumericContent and a read-only input over
+  several values were missing without a word. A control in an InputListItem
+  carries the item's label, and a static tile's action its header instead of
+  `press`.
+- **A project scaffolded without an app-template checkout passes its own gate.**
+  The GitHub mirror dropped the byte order mark abapGit's sidecars start with,
+  so `scaffold_app` on a plain npx install handed out a project whose first `npm
+  run check` failed with `xml_bom`. The mirror now keeps every file as the
+  repository has it.
+- **`scaffold_app` answers the app class and the gates first, and never half a
+  file.** The whole template was 13 answers and 570,000 characters, the first
+  one without `abaplint.jsonc`, and the app-building guide arrived cut in the
+  middle. The first answer is now what carries the project's names plus the
+  gates' configs (about 42,000 characters); `more` says how `add_agent_setup` or
+  `npm create abap2ui5-app` writes the rest without the agent reading it. A file
+  over a whole answer is in `tooLarge` with where to copy it from, and a file
+  that starts with a byte order mark is marked `bom`, with the command that adds
+  it.
+- **`report_issue`'s link works for a long report.** Only the reproduction was
+  ever left out, so a console log in `what_happened` made a link of 20,000
+  characters, and `cut` blamed a reproduction nobody gave. Every long text is
+  shortened to what the link holds, and `cut` names what to paste from the
+  draft.
+- **`add_agent_setup` warns when a file you keep hides the setup.** A `CLAUDE.md`
+  that does not name `AGENTS.md`, and an `.mcp.json` without the abap2UI5 server,
+  were only listed as skipped. They are still never edited, but the answer now
+  gives the line to add to each.
+- **`verify_app` keeps its report when a stage throws.** A source the gates of
+  `deploy_app` refuse, or a boot without a browser, ended `verify_app` in that one
+  sentence: no `stoppedAt`, and the stages that had already run were lost, the
+  build included. It is the stage's failure in the report now, in
+  `verify_project` too.
+- **`remove_app` takes an interface or a table out of the sandbox too.**
+  `deploy_folder` writes interfaces, tables, data elements, domains and table
+  types, and one left broken stopped the build of every app with no way to
+  remove it. `remove_app` removes each of them, lists them as `otherObjects` and
+  names what it took in `objects`; a failed build names them with the call that
+  takes them out.
+- **The pull-request preview finds the apps the other tools find.** A changed app
+  with a chained `INTERFACES:` or one that inherits `z2ui5_if_app` from a base
+  class was in no preview comment, and a changed abstract base class was
+  photographed as an app that fails. The playground link of an app on a base
+  class carries that class too.
+- **`lint_abap` keeps its class out of the dev sandbox.** It put the class there
+  for the length of the lint. A second `lint_abap` of the class beside it
+  answered a broken source as clean and left the class deployed, a `deploy_app`
+  beside it was undone by the restore, and a `build_backend` beside it failed on
+  the unfinished class. The warm lint reads the files, local includes too, from a
+  temp directory now. Only the abaplint CLI fallback still needs them in the
+  sandbox, and whatever deploys or removes waits its turn.
+- **`lint_abap` lints a class that is no app.** It refused every helper class of a
+  project with "source does not implement z2ui5_if_app", a check that belongs to
+  `deploy_app`. For a class whose superclass is not in the sandbox, the hint says
+  to deploy the folder that holds both.
+- **`validate_view` no longer answers ok for an `xml` that is no view.** With the
+  render gate off or not installed, a view still in its markdown fence, any other
+  text, and a root without a namespace came back `ok: true`, because the property
+  gate knew no control in them. The three view tools refuse both and say what a
+  view starts with. A class whose view is an XML string or is built elsewhere
+  says in `notes` that no view was checked, and `fix_view` on a clean source says
+  there is nothing to fix.
+- **Calls on one kept `interact_app` browser take turns.** Two calls on one
+  `browser_session` ran at once, and a `close` took the page from under the other,
+  which ended in "Target page, context or browser has been closed". They run in
+  the order they came now, a close too. The 15-minute idle timer stands still
+  while a call runs, a cancelled call ends at once instead of running out its
+  action's timeout, and a page closed by a backend stop is said in words.
+- **`save_to` that names a file says so** instead of "EEXIST: file already
+  exists, mkdir ...".
+- **What in a repeated template does not read the row stays a field.** An input,
+  select or checkbox bound to an absolute path inside a FlexBox of tiles or a
+  bound IconTabBar is described once and can be filled, as are a table of its own
+  and its fixed texts. An action in it that reads no row fires without `row`.
+- **Long numbers arrive as they were written.** `app_act` turned the string for a
+  number field into a JavaScript number, so `"9007199254740995"` for a packed
+  amount went out as ...996 and a long decfloat lost digits, without a word. Such
+  a string is sent unchanged now; every other number is sent as before.
+- **Flows recorded with an earlier version replay against the richer snapshot.** A
+  table cell that is an HBox or VBox was recorded as `COL<n>: null`; that null
+  states nothing now, and the columns that took its place are not held against
+  the flow. A table shown both as a list and as tiles is compared by the list's
+  rows.
+- **A class deployed while a build runs is no longer taken for built.** By its
+  date it was older than the output, so `read_app` and `run_app` ran the code from
+  before it without a word, and the `build_backend` that followed the deploy
+  joined the running build and answered `built` without it. Each build records
+  what it read from the sandbox now, staleness is a comparison of text, and a
+  joined call whose sandbox has changed builds again. `staleBuild` also names a
+  helper class, interface or table the app uses that changed since the build;
+  deploying the same text again is no change.
+- **A backend that does not start says why.** The error carried the last 500
+  characters of the output, which were stack frames: a missing module was not
+  named, and an app whose class constructor raises - it stops every deployed app
+  from starting - was reported without its exception. It carries the beginning as
+  well now, and the npm host names the ABAP exception, its text and the method it
+  came from.
+- **A build or lint cancelled during an npm install no longer breaks the
+  workspace.** npm cannot pick up where a killed npm stopped, so every later
+  `build_backend` ended with `ENOTEMPTY ... rename` until the release's directory
+  was deleted by hand. Such an install has its `node_modules` removed now and is
+  run once more.
+- **A server that is killed takes its backend along.** The shutdown stops the
+  backend, but a client that sends SIGKILL after a short grace period (or an
+  out-of-memory kill) ended the server without one. The backend went on holding
+  the port, and every start of the next session failed with "in use by another
+  process", with no tool able to free it. The backend child ends now when the
+  server's pipe closes, also while an app holds it in an endless loop
+  (`lib/with-parent.mjs`).
+- **Two app tools called at once no longer disagree about the backend.** It
+  counted as running from its "Listening on", before the start had checked that
+  the port is really its own: of two concurrent calls over a taken port, the
+  first got the error and the second talked to whoever holds the port. The second
+  joins the start in flight now. A start right after a stop is no longer answered
+  with the stopped one.
+- **A backend stuck in an app's endless loop is named instead of waited for.** A
+  loop holds the one thread that serves, and neither a cancel nor a timeout ends
+  it. `app_start` waited out its timeout, `run_app` did not come back despite its
+  `timeout_ms`, and `backend status` said `"running": true`. A call that reuses
+  the running backend refuses now after 10 s without an answer and names
+  `backend { action: "restart" }`; the status says `"responding": false`.
+- **`backend status` says how a backend that crashed ended.** An app that fills
+  the heap takes the process down; the call saw "fetch failed", and the status it
+  points to said `"running": false` and nothing else. It carries `lastCrash` (exit
+  code or signal, time, the end of what the process printed) until the backend is
+  stopped or built.
+- **A large screen is cut once.** The snapshot was fitted to exactly the answer
+  budget, the note about what was cut went on top, and the answer was cut again -
+  the note then named more rows than the answer held.
+- **A row button is refused only in the rows it is off in.** An `enabled` that
+  reads the row (`{= ${STATUS} === 'A'}`, `{ENABLED}`) was evaluated without one,
+  so the snapshot called the action disabled and `app_act` refused it in every
+  row. A `visible` that reads the row was not looked at, so a button was fired in
+  rows that do not show it. Both are checked against the row the call names now,
+  and a refusal names the rows that work. The snapshot lists them in the optional
+  `enabledRows`.
+- **A mirror that lacks a file this version reads is fetched again.** After an
+  update that mirrors one more file, or with a file lost from the temp directory,
+  the mirror counted as fresh and the tool advised a `git pull` for a day.
 
 ## 1.6.1 - 2026-12-16
 
