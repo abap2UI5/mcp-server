@@ -610,14 +610,20 @@ test('a pinned mirror is read from its ref, and a changed pin refetches whatever
   assert.match(demand.calls[0], /\/v1\.2\.3\/src\/x\.clas\.abap$/);
   assert.equal(fs.readFileSync(at, 'utf8'), 'from v1.2.3');
 
-  // the pin moves: the fresh mirror is the other ref's, so it is fetched again - and the on-demand file goes
+  // the pin moves: the fresh mirror is the other ref's, so this one is fetched into a directory of its own
   process.env[REMOTE_REF_ENV] = 'samples-controls=v2.0.0';
   assert.equal(mirrorFresh('corpus'), false);
   const moved = fakeFetch(files);
   const second = await hydrate('corpus', { fetchImpl: moved });
   assert.ok(second.fetched);
   for (const url of moved.calls) assert.match(url, /\/v2\.0\.0\//, url);
-  assert.ok(!fs.existsSync(at), 'a file of the other ref stayed in the mirror');
+  assert.notEqual(second.root, first.root);
+  assert.ok(!fs.existsSync(path.join(second.root, 'src/x.clas.abap')), 'a file of the other ref is in the mirror');
+  // and back: the first copy is still there, no download
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v1.2.3';
+  const back = fakeFetch(files);
+  assert.deepEqual(await hydrate('corpus', { fetchImpl: back }), { root: first.root, fetched: false, fromCache: true });
+  assert.equal(back.calls.length, 0);
 
   // the pin is taken away: main again
   delete process.env[REMOTE_REF_ENV];
@@ -626,4 +632,39 @@ test('a pinned mirror is read from its ref, and a changed pin refetches whatever
   await hydrate('corpus', { fetchImpl: main });
   for (const url of main.calls) assert.match(url, /\/samples-controls\/main\//, url);
   assert.equal(mirrorFresh('corpus'), true);
+}));
+
+/* The cache is per user, the pin per server: what one server fetched must
+ * never be the answer of another one with a different pin. */
+test('a pin to a ref that is not there is reported, never answered from the main in the cache', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `main's ${rel}`]));
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files) })).fetched);
+  await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({ 'src/x.clas.abap': 'main' }) });
+  const mainRoot = resolveKey('corpus');
+  assert.ok(mainRoot);
+
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v9.9.9';
+  const gone = await hydrate('corpus', { fetchImpl: fakeFetch({}) });
+  assert.equal(gone.root, null, JSON.stringify(gone));
+  assert.equal(resolveKey('corpus'), null, 'the mirror of main stood in for the pinned ref');
+  assert.match(remoteStatus('corpus'), /HTTP 404 .*A2UI5_MCP_REMOTE_REF pins abap2UI5\/samples-controls to 'v9\.9\.9'/);
+  await assert.rejects(fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({}) }), /v9\.9\.9/);
+
+  // the other server is untouched
+  delete process.env[REMOTE_REF_ENV];
+  assert.equal(resolveKey('corpus'), mainRoot);
+  assert.equal(mirrorFresh('corpus'), true);
+}));
+
+test('a mirror directory an older version filled from a pinned ref is refetched, and not served meanwhile', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `content of ${rel}`]));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files) });
+  const at = await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({ 'src/x.clas.abap': 'old' }) });
+  // what that version left: the plain directory, its marker naming the pin
+  fs.writeFileSync(path.join(root, MARKER), JSON.stringify({ ...readMarker(root), branch: 'v1.2.3' }));
+  assert.equal((await hydrate('corpus', { fetchImpl: fakeFetch({}) })).root, null);
+  assert.equal(resolveKey('corpus'), null);
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files), force: true })).fetched);
+  assert.equal(resolveKey('corpus'), root);
+  assert.ok(!fs.existsSync(at), 'a file of the other ref stayed in the mirror');
 }));

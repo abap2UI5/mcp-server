@@ -103,7 +103,13 @@ A2UI5_MCP_REMOTE_REF=abap2UI5=1.152.0,docs=4f2a9c1
   reported (`setup_status`: `settings.mirrorRefProblems`) and ignored - the
   rest of the variable still decides. A ref GitHub does not have fails that
   mirror's download like any other 404, with the reason in the tool's message.
-- The marker records the ref a mirror was fetched from, and a mirror of
-  another ref is not fresh (`mirrorFresh`): a changed pin refetches at the
-  next call whatever the TTL says, and the files read on demand from the other
-  ref are removed with it. `test/remote.test.mjs` walks pin, move and unset.
+- Every pinned ref has a mirror directory of its own
+  (`<base>/abap2UI5@1.152.0`, `remoteRoot`; `main` keeps the plain name). The
+  cache is per user and the pin per server: one shared directory had two
+  projects with different pins refetch it at every call and now and then
+  answer from each other's ref, and a pin to a ref that does not exist answered
+  from the `main` cached there. A changed pin therefore fetches at the next
+  call whatever the TTL says, and the way back finds the first copy. The marker
+  still records the ref, and a mirror of another ref is neither fresh nor
+  served stale (`mirrorUsable`) - for a cache an older version wrote a pin into.
+  `test/remote.test.mjs` walks pin, move, unset and a ref that is not there.
