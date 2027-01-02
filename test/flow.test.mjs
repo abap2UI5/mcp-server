@@ -12,7 +12,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { essence, stableEssence, compareEssence, parseFlow, recordFlow, runFlow, flowFiles, flowsDirOf, FLOW_VERSION } from '../lib/flow.mjs';
-import { parseArgs, reportLines } from '../scripts/ci-flow.mjs';
+import { parseArgs, replay, reportLines } from '../scripts/ci-flow.mjs';
 
 const ROWS = [
   { CARRNAME: 'Lufthansa', CITYTO: 'New York', FLDATE: '2027-01-18' },
@@ -318,4 +318,21 @@ test('abap2ui5-flow: its arguments and its report', () => {
     { file: '/x/b.flow.json', ok: false, steps: [{ step: '2 DETAIL', ok: false, differences: [{ at: 'title', expected: 'a', actual: 'b' }] }] },
   ]);
   assert.deepEqual(lines, ['PASS a.flow.json - ok one', 'FAIL b.flow.json', '  step 2 DETAIL: the screen differs', '    title: expected "a", got "b"']);
+});
+
+test('abap2ui5-flow: a flow of a class the build does not hold says so and starts nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-replay-'));
+  const files = ['ZCL_NOPE', 'ZCL_FLIGHTS'].map((app, i) => {
+    const file = path.join(dir, `${i}.flow.json`);
+    fs.writeFileSync(file, JSON.stringify({ flowVersion: 1, app, steps: [] }));
+    return file;
+  });
+  const started = [];
+  const client = { start: async (app) => { started.push(app); return { session: 'S' }; } };
+  const standing = (app) => (app === 'ZCL_NOPE' ? { state: 'not-deployed', message: 'ZCL_NOPE is not in the build' } : { state: 'changed', message: 'older' });
+  const [nope, ok] = await replay(files, client, { paths: ['src'], standing });
+  assert.equal(nope.ok, false);
+  assert.match(nope.error, /^ZCL_NOPE is not in the build; .*the folders it is given: src$/);
+  assert.equal(ok.ok, true, 'the other flows are replayed');
+  assert.deepEqual(started, ['ZCL_FLIGHTS']);
 });
