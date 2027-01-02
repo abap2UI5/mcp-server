@@ -910,3 +910,21 @@ test('what a screen shows outside fields and tables is in the texts: a computed 
   assert.deepEqual(s.fields.map((f) => [f.path, f.label]), [['/NOTIFY', 'Notify me']]);
   assert.deepEqual(s.actions.map((a) => a.label), ['Plant: submit', 'Travel', 'Leave']);
 });
+
+test('a repeated template is described for what does not read the row as well: fields, choices, a table and texts of its own', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<IconTabBar items="{/T}"><items><IconTabFilter key="{K}" visible="{= ${K} === \'b\'}"><Label text="Plant"/><Select selectedKey="{/P}"><core:Item key="1" text="One"/></Select>'
+      + '<CheckBox text="All" selected="{/ALL}"/><Input value="{N}"/><Select selectedKey="{/Q}" items="{OPTS}"><core:Item key="{KEY}" text="{TEXT}"/></Select><Text text="{/HINT}"/>'
+      + '<Table items="{/U}"><columns><Column/></columns><items><ColumnListItem><cells><Text text="{X}"/></cells></ColumnListItem></items></Table>'
+      + '<List items="{SUBS}"><StandardListItem title="{S}" press=".eB([\'SUB\'], ${S})"/></List></IconTabFilter></items></IconTabBar>',
+    ), { T: [{ K: 'a', N: 1, OPTS: [{ KEY: 'o', TEXT: 'O' }], SUBS: [{ S: 's' }] }], P: '1', Q: 'o', ALL: true, HINT: 'a hint', U: [{ X: 'x' }] }),
+  });
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label, f.value, f.values]), [
+    ['/P', 'Plant', '1', [{ key: '1', text: 'One' }]], ['/ALL', 'Plant', true, undefined], ['/Q', 'Plant', 'o', undefined],
+  ]);
+  assert.deepEqual(s.tables.map((t) => [t.path, t.editableCells, t.rows]), [['/T', ['N'], [{ K: 'a', N: 1 }]], ['/U', [], [{ X: 'x' }]]]);
+  assert.deepEqual(s.texts, ['Plant: a hint']);
+  assert.deepEqual([byEvent(s, 'SUB').scope, byEvent(s, 'SUB').table], ['row', 't1']);
+  assert.deepEqual(s.unsupported, ['List bound to SUBS in the rows of table t1 (main) - a list inside a row, its entries are not described']);
+});

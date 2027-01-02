@@ -1497,3 +1497,19 @@ test('a control that repeats a template per row - tiles in a FlexBox - is operat
   await app.client.act(two.session, { event: 'SUB', args: ['s0', 's0'] });
   assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['s0', 's0']);
 });
+
+test('a repeated template keeps what does not read the row: its field is filled once, its action fires without `row`', async () => {
+  const app = fakeApp(page(
+    '<FlexBox items="{/T}"><VBox><Text text="{A}"/><Input value="{/NOTE}" submit=".eB([\'NOTE\'], ${/NOTE})"/><Button text="New" press=".eB([\'NEW\'], ${$source>/text})"/>'
+    + '<Button text="{A}" press=".eB([\'OPEN\'], ${$source>/text})"/></VBox></FlexBox>',
+  ), { T: [{ A: 'a0' }, { A: 'a1' }], NOTE: '' });
+  const s = await app.client.start('z_t');
+  assert.deepEqual(s.fields.map((f) => f.path), ['/NOTE'], 'once, not per row');
+  const n = await app.client.act(s.session, { event: 'NOTE', values: { NOTE: 'x' } });
+  assert.deepEqual([app.bodies[1].MODEL, app.bodies[1].S_FRONT.T_EVENT_ARG], [{ NOTE: 'x' }, ['x']]);
+  const m = await app.client.act(n.session, { event: 'NEW' });
+  assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['New'], 'the same text in every row');
+  await rejects(app.client.act(m.session, { event: 'OPEN' }), /pass `row` \(0-1\)/);
+  await app.client.act(m.session, { event: 'OPEN', row: 1 });
+  assert.deepEqual(app.bodies[3].S_FRONT.T_EVENT_ARG, ['a1']);
+});

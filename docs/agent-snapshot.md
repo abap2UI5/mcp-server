@@ -194,7 +194,8 @@ With the linter's UI5 metadata (`@abap2ui5/linter/properties`,
 nearest mapped ancestor (anything below `sap.m.InputBase` is a `text` field).
 Implementations without that metadata use the table alone.
 
-Not fields: controls inside a table template (they are `editableCells`),
+Not fields: controls inside a table's row template (they are `editableCells`;
+in the template of any other control only those that read the row),
 values bound to a named model (`{device>/…}`, or `{path: '/…', model:
 'device'}` - the object syntax's `model` key names the model too), to a
 relative path outside a table (an element binding), or to a
@@ -278,8 +279,9 @@ aggregation bound to a table of the model, with a template - is a table too
 (`selectionMode` `None` unless it is a list). Its columns are the template's
 own bound properties (label = the property name) and the bound controls inside
 it (label = the literal `Label` in front of one, else the property name), each
-property once; an input among them is an editable cell. Its own events stay
-screen actions.
+property once; an input among them is an editable cell. What in the template does not
+read the row - an input bound to `/NOTE`, a table of its own, a fixed text -
+is described once, as outside a template. Its own events stay screen actions.
 
 **A cell that is a layout** (an HBox, a VBox) gives one column per bound
 control inside it, all under the cell's header. **A list inside a row** is
