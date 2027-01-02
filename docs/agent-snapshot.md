@@ -143,6 +143,8 @@ so far, all additive:
 | `tables[].control` `sap.m.SelectDialog`, `sap.m.TableSelectDialog` | selection dialogs are tables; their `confirm` is a row action (the pick, see [the pick](#the-pick-a-selection-dialogs-confirm)) |
 | `messages[].source` `popover`, `messageview` | the items of a `sap.m.MessagePopover` / `sap.m.MessageView` |
 | `messages[].subtitle`, `messages[].description` | optional, on those items |
+| `tables[].control` any other control with a bound aggregation | a FlexBox of tiles, a Carousel, an IconTabBar, Breadcrumbs (see [tables](#tables)); the wires of its template are row actions |
+| `tables[].columns` of a layout cell | an HBox or a VBox as a table cell: the bound controls inside it, where it was one `COL<n>` without a value |
 
 ### fields
 
@@ -205,7 +207,7 @@ One per abap2UI5 event wire in a visible control's attribute —
 | `control` | the control the wire sits on |
 | `trigger` | the UI5 event (`press`, `change`, `valueHelpRequest`, `selectionChange`, …) |
 | `enabled` | the control's `enabled` (literal, bound, expression) |
-| `scope` | `row` when the wire sits in a table's row template (`items`/`rows` template, `rowActionTemplate`, `rowSettingsTemplate`) or is a row event on the table itself (`itemPress`, `selectionChange`, `rowSelectionChange`, `cellClick`, `rowPress`, `delete`, `beforeOpenContextMenu`, and a selection dialog's `confirm`); else `screen` |
+| `scope` | `row` when the wire sits in a table's row template (`items`/`rows` template, `rowActionTemplate`, `rowSettingsTemplate`, the template of any other bound aggregation) or is a row event on the table itself (`itemPress`, `selectionChange`, `rowSelectionChange`, `cellClick`, `rowPress`, `delete`, `beforeOpenContextMenu`, and a selection dialog's `confirm`); else `screen` |
 | `table` | the table id, only when `scope` is `row` |
 | `layer` | the layer of the control |
 
@@ -262,6 +264,21 @@ default-model path:
 | `selectionField` | *(extension)* the row property the template's `selected` is bound to (`SELKZ`), when the table selects at all — selecting a row is setting it: `"/T_TAB/2/SELKZ": true` |
 
 Keys in this order; `selectionField` (last) only when it applies.
+
+**Any other control that repeats a template** - a FlexBox or a GridContainer
+of tiles, a Carousel, an IconTabBar, Breadcrumbs, a PlanningCalendar: an
+aggregation bound to a table of the model, with a template - is a table too
+(`selectionMode` `None` unless it is a list). Its columns are the template's
+own bound properties (label = the property name) and the bound controls inside
+it (label = the literal `Label` in front of one, else the property name), each
+property once; an input among them is an editable cell. Its own events stay
+screen actions.
+
+**A cell that is a layout** (an HBox, a VBox) gives one column per bound
+control inside it, all under the cell's header. **A list inside a row** is
+named in `unsupported`, its entries are not described; its wires are row
+actions whose `$row:` and `$source:` arguments must be passed in `args` - they
+read the inner entry, which `row` does not name.
 
 A table is the rows its model holds. `MODEL.__WINDOW` - the window state a
 backend of abap2UI5 1.149.0 to 1.152.0 sent for a table bound with

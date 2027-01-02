@@ -1480,3 +1480,20 @@ test('a cell is written to the property it is bound to: a second column of the s
   await app.client.act(s.session, { event: 'GO', values: { '/T/1/QTY_2': 5, 't2/0/ADR/CITY': 'Bonn' } });
   assert.deepEqual(app.bodies[1].MODEL, { T: { __delta: { 1: { QTY: 5 }, 0: { ADR: { CITY: 'Bonn' } } } } });
 });
+
+test('a control that repeats a template per row - tiles in a FlexBox - is operated by row; a list inside a row asks for its entry', async () => {
+  const app = fakeApp(page(
+    '<FlexBox items="{/T}"><GenericTile header="{A}" press=".eB([\'TILE\'], ${B})"/></FlexBox>'
+    + '<Table items="{/T}"><columns><Column/><Column/></columns><items><ColumnListItem><cells><Text text="{A}"/>'
+    + '<List items="{SUBS}"><StandardListItem title="{TXT}" type="Active" press=".eB([\'SUB\'], ${TXT}, ${$source>/title})"/></List></cells></ColumnListItem></items></Table>',
+  ), { T: [{ A: 'a0', B: 'b0', TXT: 'outer', SUBS: [{ TXT: 's0' }] }, { A: 'a1', B: 'b1', TXT: 'outer', SUBS: [] }] });
+  const s = await app.client.start('z_t');
+  await rejects(app.client.act(s.session, { event: 'TILE' }), /is a row action of table t1 \(2 rows\) - pass `row` \(0-1\)/);
+  const two = await app.client.act(s.session, { event: 'TILE', row: 1 });
+  assert.deepEqual(app.bodies[1].S_FRONT.T_EVENT_ARG, ['b1']);
+  await rejects(app.client.act(two.session, { event: 'SUB', row: 0 }), /argument 0 of SUB \(\$row:TXT\) reads an entry of the list SUBS inside the row, which `row` does not name - pass its value in args\[0\]/);
+  await rejects(app.client.act(two.session, { event: 'SUB', row: 0, args: ['s0'] }), /argument 1 of SUB/);
+  assert.equal(app.bodies.length, 2, 'the outer row\'s TXT was not sent for it');
+  await app.client.act(two.session, { event: 'SUB', args: ['s0', 's0'] });
+  assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['s0', 's0']);
+});
