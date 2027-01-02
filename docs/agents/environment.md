@@ -79,6 +79,7 @@ Read by the code and deliberately not in server.json:
 | `GH_TOKEN` | alias of GITHUB_TOKEN, named in its description |
 | `AI_DEMOKIT_HOME` | pre-rename alias of SAMPLES_CONTROLS_HOME, still read for old setups |
 | `ABAP2UI5_MCP_HOME` | the VS Code extension's variable for a checkout of this repository; the server resolves nothing with it |
+| `NODE_USE_ENV_PROXY` | node's own switch for its HTTPS_PROXY support; the server only keeps it working for a pinned system |
 
 <!-- env-table:end -->
 
