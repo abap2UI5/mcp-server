@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { systemConfig, createSystemHttp } from '../lib/system.mjs';
+import { systemConfig, createSystemHttp, nodeRequest } from '../lib/system.mjs';
 import {
   writeConfig, describeWrite, writableClassName, writeDisabledMessage, definedClass, sidecarFacts, sameSource, partFile,
   classPath, partPath, parseClassMetadata, parseLock, parseActivation, parseUnitRun, adtErrorText,
@@ -294,6 +294,68 @@ test('writeClass: a client that cancels mid-write still unlocks - the unlock has
   assert.ok(unlock, 'the unlock went out after the cancel');
   assert.equal(unlock.aborted, false);
   assert.equal(res.unlocked, true);
+});
+
+/** writeClass on the fake system, over real http; `hook(url, init)` may answer
+ *  a request in the wire's place or throw (undefined: it goes through). */
+async function writeOnFake(classes, hook, signal) {
+  const fake = await fakeSystem({ adt: { classes } });
+  try {
+    const config = systemConfig({ A2UI5_MCP_SYSTEM_URL: fake.launchUrl, A2UI5_MCP_SYSTEM_USER: USER, A2UI5_MCP_SYSTEM_PASSWORD: PASSWORD });
+    const sys = createSystemHttp(config, { request: async (url, init) => (await hook(url, init)) ?? nodeRequest(url, init) });
+    const res = await writeClass({ className: 'zcl_x', source: SOURCE('zcl_x'), description: 'd', packageName: '$TMP' }, { config, sys, write: writeConfig({}), signal });
+    return { res, locks: fake.adt.locks, cls: fake.adt.classes.get('ZCL_X'), log: fake.log };
+  } finally {
+    await fake.close();
+  }
+}
+const isLock = (url) => url.includes('_action=LOCK');
+/** The request runs on the system, its answer is lost on the way back. */
+const answerLost = async (url, init) => {
+  await nodeRequest(url, { ...init, signal: undefined });
+  throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+};
+
+test('writeClass: a cancel while the LOCK is being answered leaves no lock behind and writes nothing', async () => {
+  const cancel = new AbortController();
+  const { res, locks, cls } = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => {
+    if (!isLock(url)) return undefined;
+    const answer = await nodeRequest(url, { ...init, signal: undefined }); // the system has the lock now
+    cancel.abort();
+    init.signal.throwIfAborted(); // what a request on the client's signal does here
+    return answer;
+  }, cancel.signal);
+  assert.equal(locks.size, 0, 'the lock was given back');
+  assert.equal(cls.main, 'old');
+  assert.match(res.failed, /cancelled by the client - nothing was written/);
+  assert.equal(res.unlocked, true);
+});
+
+test('writeClass: a lost answer is said as what may have run - the created class, the lock, the written file', async () => {
+  // the lock: the class was created before it, and the session that may hold the lock is ended
+  const lock = await writeOnFake({}, async (url, init) => (isLock(url) ? answerLost(url, init) : undefined));
+  assert.match(lock.res.failed, /locking ZCL_X was interrupted - .*ECONNRESET.* - the class was created, empty; no source was written/);
+  assert.equal(lock.res.created, true);
+  assert.match(lock.res.lockNotReleased, /may have been taken.*SM12/);
+  assert.equal(lock.log.at(-1).path, '/sap/bc/adt/compatibility/graph');
+  assert.equal(lock.log.at(-1).session, 'stateless');
+  // the create
+  const create = await writeOnFake({}, async (url, init) => (init.method === 'POST' && new URL(url).pathname.endsWith('/oo/classes') ? answerLost(url, init) : undefined));
+  assert.ok(create.cls, 'the fake did create it');
+  assert.match(create.res.failed, /creating ZCL_X in \$TMP was interrupted.*MAY exist on/);
+  // the source
+  const put = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => (init.method === 'PUT' ? answerLost(url, init) : undefined));
+  assert.equal(put.cls.main, SOURCE('zcl_x'), 'the fake did save it');
+  assert.match(put.res.failed, /zcl_x\.clas\.abap was sent and never answered, so it MAY be on the system/);
+  assert.doesNotMatch(put.res.failed, /nothing was written/);
+  assert.deepEqual(put.res.maybeWritten, ['zcl_x.clas.abap']);
+  assert.equal(put.locks.size, 0);
+  // never connected: that one is certain
+  const unsent = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => {
+    if (init.method === 'PUT') throw Object.assign(new Error('x'), { code: 'ECONNREFUSED', written: false });
+  });
+  assert.match(unsent.res.failed, /nothing was written/);
+  assert.equal(unsent.res.maybeWritten, undefined);
 });
 
 test('writeClass: an unlock the system does not confirm is said, never hidden', async () => {

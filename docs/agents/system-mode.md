@@ -133,9 +133,12 @@ not listed, and `handleSystem` refuses a call by name before anything runs.
   package is refused always. (5) The unlock is in a `finally` and sent with
   a signal of its own (`cancellable: false`), so a client's cancel, a
   refused write or a thrown request still releases the lock; an unconfirmed
-  unlock is said (`lockNotReleased`). (6) The answer states what was
+  unlock is said (`lockNotReleased`). The LOCK is not cancellable either:
+  aborted while it was answering, the system kept a lock nobody had the
+  handle of. (6) The answer states what was
   created, written and left unchanged, also on a refusal or a failure after
-  a part was written. A refusal or a failed step is an `isError` result
+  a part was written - and a request whose answer was lost MAY have run
+  (`maybeWritten`), it is never reported as "nothing was written". A refusal or a failed step is an `isError` result
   that still carries that JSON.
 - **Not built, on purpose:** the local includes (`locals_def`,
   `locals_imp`), objects other than classes, changing an existing class's
