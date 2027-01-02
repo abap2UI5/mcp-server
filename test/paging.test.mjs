@@ -423,6 +423,35 @@ test('examples says how many matches were found only by a control the view build
   });
 });
 
+/* A miss was a bare `matches: 0` - in `examples` under a `next` about "the
+ * closest match", in `capabilities` read as "abap2UI5 cannot do that". */
+test('a search without a match says what is near', async () => {
+  await withServer(async (call) => {
+    const sample = await call('examples', { query: 'button tabelle', repo: 'samples' });
+    assert.equal(sample.matches, 0);
+    assert.deepEqual(sample.entries, []);
+    assert.equal(sample.next, undefined);
+    assert.match(sample.hint, /no sample has "tabelle" at all/);
+    assert.deepEqual(sample.closest.slice(0, 3).map((e) => [e.cls, e.matchedTerms]), [0, 1, 2].map((i) => [`Z2UI5_CL_SMP_APP_00${i}`, ['button']]));
+    assert.match((await call('examples', { query: 'suchhilfe' })).hint, /the catalogues are in English/);
+
+    const cap = await call('capabilities', { query: 'feature expressed upload' });
+    assert.equal(cap.closest.length, 5);
+    assert.match(cap.notANo, /`examples` finds the sample of a control/);
+    const noCap = await call('capabilities', { query: 'feature upload' });
+    assert.equal(noCap.closest, undefined, 'one word of a paragraph is not near');
+    assert.ok(noCap.notANo);
+
+    const doc = await call('docs_search', { query: 'binding hilfe' });
+    assert.equal(doc.matches, 0);
+    assert.equal(doc.closest.length, 5);
+    assert.match((await call('docs_search', { query: 'suchhilfe' })).hint, /the site is in English/);
+
+    const near = await call('api_reference', { query: 'entry_close tab', kind: 'constant' });
+    assert.deepEqual(near.closest.map((e) => [e.kind, e.name]), [['constant', 'cs_event']]);
+  });
+});
+
 /* Two tools answered every match at once: api_reference { query: "e" } was
  * ~75,000 characters, capabilities { query: "a" } ~61,000. Both page now. */
 test('capabilities pages its matches and every entry arrives once', async () => {
