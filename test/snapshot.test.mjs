@@ -896,3 +896,17 @@ test('the upper end of a range and the bound tab of a tab bar are fields', () =>
   assert.ok(s.texts.includes('in a'), 'the tabs\' content is still described');
   assert.equal(byEvent(s, 'TAB').label, 'select');
 });
+
+test('what a screen shows outside fields and tables is in the texts: a computed input, static list items, tiles; an InputListItem names its control', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<Label text="Plant"/><Input editable="false" value="{/P} {/PN}" placeholder="ph" submit=".eB([\'SUB\'])"/><Input value=""/><CheckBox selected="true"/>'
+      + '<List><DisplayListItem label="City" value="{/CITY}"/><StandardListItem title="Order" description="{/NR}"/>'
+      + '<InputListItem label="Notify me"><Switch state="{/NOTIFY}"/></InputListItem></List>'
+      + '<GenericTile header="Travel" press=".eB([\'TRAVEL\'])"/><GenericTile header="Leave" press=".eB([\'LEAVE\'])"/><Title text="Last"/>',
+    ), { P: '1000', PN: 'Hamburg', CITY: 'Rome', NR: '4711', NOTIFY: true }),
+  });
+  assert.deepEqual(s.texts, ['Last', 'Plant: 1000 Hamburg', 'City: Rome', 'Order 4711', 'Travel', 'Leave']);
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label]), [['/NOTIFY', 'Notify me']]);
+  assert.deepEqual(s.actions.map((a) => a.label), ['Plant: submit', 'Travel', 'Leave']);
+});

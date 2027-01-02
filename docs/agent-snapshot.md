@@ -157,7 +157,7 @@ path:
 | `id` | `f<n>` |
 | `path` | the binding path as in the view (`/S_SCREEN/NAME`) |
 | `name` | the path as an ABAP-ish name: segments joined with `-` (`S_SCREEN-NAME`); a leading `XX` segment (the old two-way prefix) is dropped |
-| `label` | first of: a `Label` whose `labelFor` is the control's id; the form label — in a SimpleForm (or any container) the closest preceding `Label`, in a `form:FormElement` its `label`; the control's own `text` (CheckBox, RadioButton, ToggleButton); `placeholder`; `tooltip`; `ariaLabel`; `title`; else `name`. When one form label precedes several fields, the second and later ones get ` (<placeholder>)` appended |
+| `label` | first of: a `Label` whose `labelFor` is the control's id; the form label — in a SimpleForm (or any container) the closest preceding `Label`, in a `form:FormElement` or an `InputListItem` its `label`; the control's own `text` (CheckBox, RadioButton, ToggleButton); `placeholder`; `tooltip`; `ariaLabel`; `title`; else `name`. When one form label precedes several fields, the second and later ones get ` (<placeholder>)` appended |
 | `control` | the full UI5 name (`sap.m.Input`) |
 | `kind` | from the control (table below); a model type in the binding (`type: 'sap.ui.model.type.Integer'`) refines it to `number`/`date`/`time`/`datetime`/`boolean` |
 | `value` | the model value at `path` (typed as the model holds it), `null` when absent |
@@ -210,7 +210,7 @@ One per abap2UI5 event wire in a visible control's attribute —
 | `id` | `a<n>` |
 | `event` | the first element of the event array |
 | `args` | the further arguments, in order: static ones as their value (string, number, boolean), dynamic ones as a descriptor string (below) |
-| `label` | Page `navButtonPress` → `Back`; a wire on a field → `<field label>: <trigger>`; else the control's literal `text`, `title`, `tooltip`, `headerText`, `ariaLabel`, else the icon name, else `row <trigger> (<type>)` in a row template, else the trigger |
+| `label` | Page `navButtonPress` → `Back`; a wire on a field → `<field label>: <trigger>`; else the control's literal `text`, `title`, `header`, `tooltip`, `headerText`, `ariaLabel`, else the icon name, else `row <trigger> (<type>)` in a row template, else the trigger |
 | `control` | the control the wire sits on |
 | `trigger` | the UI5 event (`press`, `change`, `valueHelpRequest`, `selectionChange`, …) |
 | `enabled` | the control's `enabled` (literal, bound, expression) |
@@ -341,7 +341,11 @@ Up to 30 distinct strings for context: visible `Text`, `Title`,
 `ObjectStatus`, `ObjectAttribute`, `ObjectIdentifier`, `ObjectNumber`,
 `ObjectHeader`, `FormattedText` (tags stripped), `ExpandableText`,
 `GenericTag`, `core:Title`, `IllustratedMessage` outside tables, resolved
-against the model. A text that follows a form label is `"<label>: <text>"`.
+against the model. After them, while there is room: a static list's
+`StandardListItem`, `ObjectListItem` and `DisplayListItem` (`"<label>:
+<value>"`), `GenericTile`, `NumericContent`, `ProgressIndicator`
+(`displayValue`), and the value of an input that is no field because it is
+fixed or computed (`{/A} {/B}`). A text that follows a form label is `"<label>: <text>"`.
 The title and table labels are not repeated. Each at most 200 characters.
 
 ### unsupported
