@@ -17,10 +17,11 @@ import { systemConfig, createSystemHttp, nodeRequest } from '../lib/system.mjs';
 import {
   writeConfig, describeWrite, writableClassName, writeDisabledMessage, definedClass, sidecarFacts, sameSource, partFile,
   classPath, partPath, parseClassMetadata, parseLock, parseActivation, parseUnitRun, adtErrorText,
-  createClassBody, activationBody, unitRunBody, writeClass, activateClass, DEFAULT_ALLOW, WRITE_ENV,
+  createClassBody, activationBody, unitRunBody, writeClass, activateClass, runClassUnitTests, DEFAULT_ALLOW, WRITE_ENV,
 } from '../lib/system-write.mjs';
 import { SYSTEM_TOOLS, SYSTEM_TOOL_NAMES, SYSTEM_WRITE_TOOLS, SYSTEM_WRITE_TOOL_NAMES } from '../lib/system-tools.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
+import { AgentError } from '../lib/appclient.mjs';
 import { fakeSystem, USER, PASSWORD } from './helpers/fake-system.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -465,6 +466,31 @@ test('activateClass refuses a class that does not exist before it asks for an ac
   assert.match(res.refused, /ZCL_X does not exist on host:44300 - system_write_class writes it first/);
   assert.equal(seen.length, 1);
   assert.ok(!seen.some((r) => r.method === 'POST'));
+});
+
+test('an HTML page in the place of an ADT answer is never an activated class, a passed run or a class to overwrite', async () => {
+  const page = { headers: { 'content-type': 'text/html' }, body: '<!DOCTYPE html>\n<html><head><title>Logon</title></head><body><form><input name="sap-user"></form></body></html>' };
+  const deps = (html) => {
+    const { sys, seen } = scripted(async (r) => {
+      if (html(r)) return page;
+      if (r.method === 'GET' && r.path.endsWith('/zcl_x')) return { headers: { 'x-csrf-token': 'T1' }, body: META() };
+      if (r.action === 'LOCK') return { body: LOCK_LOCAL };
+      return r.method === 'GET' ? { body: 'old source' } : {};
+    });
+    return { config: cfg(), sys, write: writeConfig({}), seen };
+  };
+  const said = (e) => e instanceof AgentError && /host:44300 answered HTTP 200 with a logon page, not with an ADT answer.*Basic logon of dev/.test(e.message);
+  await assert.rejects(activateClass({ className: 'zcl_x' }, deps((r) => r.path.endsWith('/activation'))), said);
+  await assert.rejects(runClassUnitTests({ className: 'zcl_x' }, deps((r) => r.path.endsWith('/testruns'))), said);
+  const input = { className: 'zcl_x', source: SOURCE('zcl_x'), packageName: '$TMP' };
+  await assert.rejects(writeClass(input, deps(() => true)), said, 'not "its metadata does not say who changed it - pass overwrite"');
+  // under the lock: the write is not taken for done, and the lock is given back
+  const put = deps((r) => r.method === 'PUT');
+  const res = await writeClass(input, put);
+  assert.equal(res.ok, false);
+  assert.match(res.failed, /logon page/);
+  assert.deepEqual(res.written, []);
+  assert.equal(res.unlocked, true);
 });
 
 test('the write tools: documented, marked experimental and real, and never sharing a name', () => {

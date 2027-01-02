@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   normalizeFingerprint, pinMatches, nodeRequest, isLoopbackHost, describeTls, PIN_MISMATCH,
   systemEndpoint, maskedUrl, systemLocation, systemConfig, describeConfig, systemClassName, cookieJar, createSystemHttp, createSystemTransport,
-  parseAdtClassRefs, adtSearchUrl, networkProblem, runPasswordCommand, checkSystem, isStartPage, PROBE_CLASS,
+  parseAdtClassRefs, adtSearchUrl, searchClasses, networkProblem, runPasswordCommand, checkSystem, isStartPage, PROBE_CLASS,
 } from '../lib/system.mjs';
 import { SYSTEM_TOOLS, SYSTEM_TOOL_NAMES } from '../lib/system-tools.mjs';
 import { AgentError, createAppClient } from '../lib/appclient.mjs';
@@ -494,6 +494,13 @@ const LOGON_PAGE = '<html><head><title>Logon</title></head><body><form id="LOGIN
 
 /* A 200 used to be "accepted the logon" whatever it carried - a form logon
  * page included, which is exactly a logon that did NOT happen. */
+test('the ADT search: a logon page with a 200 is an error, not "no class matches"', async () => {
+  const sys = (body) => createSystemHttp(cfg(), { request: async () => ({ status: 200, headers: {}, body }) });
+  await assert.rejects(searchClasses(sys('<html><body><form action="/sap/bc/adt"><input name="sap-user"></form></body></html>'), 'https://h/x', 'z', { user: 'DEV' }),
+    (e) => e instanceof AgentError && /with a logon page, not with an ADT answer.*logon of DEV.*app_start works without the search/.test(e.message));
+  assert.deepEqual(await searchClasses(sys('<?xml version="1.0"?><adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core"/>'), 'https://h/x', 'z'), [], 'no match is still no match');
+});
+
 test('system_status: a 200 is accepted only with the abap2UI5 start page in it', async () => {
   const at = (body) => checkSystem(cfg(), createSystemHttp(cfg(), { request: async () => ({ status: 200, headers: {}, body }) }));
   const logon = await at(LOGON_PAGE);
