@@ -24,7 +24,11 @@ import fs from 'fs';
 // the test's switches, from a file beside this one: the backend child sees
 // only the allowlisted environment (lib/runtime.mjs appChildEnv)
 const K = (() => { try { return JSON.parse(fs.readFileSync(new URL('./knobs.json', import.meta.url), 'utf8')); } catch { return {}; } })();
-const s = http.createServer((req, res) => res.end('ok'));
+const s = http.createServer((req, res) => {
+  res.end('ok');
+  // an app in an endless loop: the main thread never comes back
+  if (req.url === '/loop') res.on('finish', () => { for (;;); });
+});
 let stopping = false; // a SIGTERM before the delayed listen: never listens
 // HOST as the framework's express.mjs reads it: unset binds every interface
 const listen = () => !stopping && s.listen(process.env.PORT, process.env.HOST, () => {
@@ -389,6 +393,34 @@ test('a start after a stop that hit the check is a start of its own', async () =
   await first;
   assert.equal(await portOpen(), true);
   await stopBackend();
+});
+
+/* An app in an endless loop holds the one thread that serves: the process
+ * lives, so every start answered "running" at once - run_app then never
+ * returned, and the status sent the agent nowhere. */
+test('a backend stuck in an app\'s endless loop is refused by a start and named by the status; a restart frees it', async () => {
+  const { handle } = await import('../lib/handlers.mjs');
+  const answer = async (action) => JSON.parse((await handle('backend', { action })).content[0].text);
+  const was = backendTiming.answerMs;
+  await startBackend();
+  assert.equal('responding' in await answer('status'), false);
+  try {
+    await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: PORT, path: '/loop' }, (r) => r.resume().on('end', resolve)).on('error', reject);
+    });
+    backendTiming.answerMs = 300;
+    await assert.rejects(startBackend(), /has not answered for 0\.3 s: an app is still in a roundtrip .*endless loop.*backend \{ action: "restart" \}/);
+    const status = await answer('status');
+    assert.equal(status.running, true);
+    assert.equal(status.responding, false);
+    assert.match(status.hint, /backend \{ action: "restart" \}/);
+    backendTiming.answerMs = was;
+    assert.equal((await answer('restart')).running, true);
+    assert.equal('responding' in await answer('status'), false);
+  } finally {
+    backendTiming.answerMs = was;
+    await stopBackend();
+  }
 });
 
 /* A stop during a start: the child is `server` only once it listens, so
