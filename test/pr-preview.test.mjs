@@ -6,8 +6,12 @@
 // have not run on GitHub yet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedClassFiles, isApp, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MARKER } from '../lib/pr-preview.mjs';
-import { parseArgs } from '../scripts/pr-preview.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { changedClassFiles, changedApps, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MARKER } from '../lib/pr-preview.mjs';
+import { superclassesOf } from '../lib/app-class.mjs';
+import { parseArgs, classFiles, sourcesOf } from '../scripts/pr-preview.mjs';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
 const SHA = 'a'.repeat(40);
@@ -23,9 +27,35 @@ test('the app class files among the changed paths: classes under the paths, no i
     'other/zcl_b.clas.abap', 'src/sub/zcl_c.clas.abap', 'src/zcl_a.clas.abap', '',
   ]), ['src/sub/zcl_c.clas.abap', 'src/zcl_a.clas.abap']);
   assert.deepEqual(changedClassFiles(['other/zcl_b.clas.abap'], ['.']), ['other/zcl_b.clas.abap']);
-  assert.ok(isApp('CLASS zcl_a DEFINITION. PUBLIC SECTION. INTERFACES z2ui5_if_app.'));
-  assert.ok(!isApp('CLASS zcl_a DEFINITION. PUBLIC SECTION. INTERFACES if_oo_adt_classrun.'));
   assert.equal(classOfFile('src/ZCL_A.clas.abap'), 'zcl_a');
+});
+
+test('which changed classes are apps: on either side, a chained INTERFACES and an untouched base class included', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-preview-'));
+  const w = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  };
+  try {
+    w('head/src/zcl_plain.clas.abap', 'CLASS zcl_plain DEFINITION. PUBLIC SECTION. INTERFACES z2ui5_if_app.');
+    w('head/src/zcl_run.clas.abap', 'CLASS zcl_run DEFINITION. PUBLIC SECTION. INTERFACES if_oo_adt_classrun.');
+    w('head/src/ui/ZCL_CHAIN.clas.abap', 'CLASS zcl_chain DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES:\n      zif_x,\n      z2ui5_if_app.\nENDCLASS.');
+    w('head/src/zcl_base.clas.abap', 'CLASS zcl_base DEFINITION ABSTRACT.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.');
+    w('head/src/ui/zcl_list.clas.abap', 'CLASS zcl_list DEFINITION INHERITING FROM zcl_base.\nENDCLASS.');
+    w('base/src/zcl_gone.clas.abap', 'CLASS zcl_gone DEFINITION. PUBLIC SECTION. INTERFACES z2ui5_if_app.');
+    const sides = ['base', 'head'].map((side) => sourcesOf(classFiles(path.join(root, side), ['src', 'nowhere'])));
+    assert.deepEqual(changedApps([
+      'src/ui/ZCL_CHAIN.clas.abap', 'src/ui/zcl_list.clas.abap', 'src/zcl_base.clas.abap', 'src/zcl_gone.clas.abap', 'src/zcl_plain.clas.abap', 'src/zcl_run.clas.abap',
+    ], sides), ['src/ui/ZCL_CHAIN.clas.abap', 'src/ui/zcl_list.clas.abap', 'src/zcl_gone.clas.abap', 'src/zcl_plain.clas.abap']);
+    assert.deepEqual(superclassesOf(sides[1], 'zcl_list'), ['zcl_base'], 'what its playground link has to carry too');
+    assert.deepEqual(superclassesOf(sides[1], 'zcl_plain'), []);
+    // the comment job loads this module with a write token: nothing but strings behind it
+    const lib = (f) => fs.readFileSync(new URL(`../lib/${f}`, import.meta.url), 'utf8');
+    assert.deepEqual([...lib('pr-preview.mjs').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]), ['path', './app-class.mjs']);
+    assert.doesNotMatch(lib('app-class.mjs'), /^\s*import\b|\bimport\(/m);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a manifest is taken only in its shape: names, commits, links and pictures checked', () => {

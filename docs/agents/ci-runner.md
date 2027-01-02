@@ -95,7 +95,9 @@ classes deployed, transpiled and booted) and therefore runs on
 with `persist-credentials: false`; it uploads `manifest.json` and the PNGs.
 `pr-preview-comment.yml` runs on `workflow_run`, holds `contents: write` and
 `pull-requests: write`, and never checks out or runs the pull request: the
-artifact is data, `checkManifest` takes it field by field (class names,
+artifact is data (and `lib/pr-preview.mjs`, which it loads, imports
+`lib/app-class.mjs` - which changed class is an app - and nothing else of
+`lib/`), `checkManifest` takes it field by field (class names,
 40-hex commits, `file` without `..`, the playground link by pattern, each
 picture a PNG of at most `MAX_PNG_BYTES` read without following a symbolic
 link) and `comment` passes on only what it checked. The pull request number
