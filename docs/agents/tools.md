@@ -248,7 +248,12 @@ name). The probe reports: no referencing Label (`LabelEnablement`) and no
 ariaLabelledBy on an input-like control outside a table row; an icon-only
 Button without tooltip; contrast below WCAG AA only where the app set a
 custom style class (the theme's count is reported as a number); Tab reach of
-the operated controls outside list rows. It runs after the screenshot (the
+the operated controls outside list rows. Left out, because each was a finding
+on a faultless app: a control its parent made for itself (`internal`), a radio
+button of a group and a breadcrumb link (arrow keys), the page behind an open
+dialog. The Tab walk ends when the focus is back at its first ELEMENT - never
+on a repeated control id, a Calendar has several stops - and what a walk cut
+at its limit did not reach is `keyboardUnchecked`, not a finding. It runs after the screenshot (the
 Tab walk moves the focus) and is skipped when the fatal overlay is open.
 
 **`test_data`** (lib/test-data.mjs). The browser playground reads a table's
