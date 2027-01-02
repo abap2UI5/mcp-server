@@ -173,11 +173,12 @@ reach the npm registry. The `migrate_report` tests need
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to `main`, on every pull
-request, every night and on demand, in six jobs:
+request, every night and on demand:
 
 | Job | What it proves |
 | --- | --- |
-| `test` | `npm test` and the manifests gate on Node 22 and 24, no sibling checkout |
+| `unit` | `npm test` and the manifests gate on Node 22 and 24, no sibling checkout |
+| `test` | that `unit` and `windows` passed — the name the branch protection of `main` requires (with `smoke`); do not rename it |
 | `windows` | `npm test` on Windows, without the registry tests |
 | `lint` | `npm run lint` |
 | `audit` | `npm audit` over the runtime dependencies |

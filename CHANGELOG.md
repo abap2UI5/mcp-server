@@ -80,7 +80,7 @@
 - **CI every night, on Node 24 and on Windows, with ESLint and a skip gate.**
   The `smoke` job reads the siblings at the tip of their `main`, and a rename
   there was only noticed at the next push here: `ci.yml` now also runs on a
-  schedule. `test` runs on Node 22 and 24, a `windows` job runs the suite on
+  schedule. `unit` runs on Node 22 and 24, a `windows` job runs the suite on
   Windows, `lint` runs ESLint
   (`npm run lint`), and `scripts/check-skips.mjs` fails `smoke` and `browser`
   on a test that skipped itself for a reason the job does not allow.

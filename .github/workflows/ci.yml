@@ -1,11 +1,13 @@
-# Six jobs:
-#   test    - the sibling-free units (stripJsonc, the CAPABILITIES.md parser,
+# The jobs:
+#   unit    - the sibling-free units (stripJsonc, the CAPABILITIES.md parser,
 #             deployApp validation, the BENIGN console filter) on a bare
 #             checkout, on every Node release line this package supports;
 #             proves the server degrades cleanly with nothing around. First,
 #             as a step of its own, the server.json gate: the MCP Registry
 #             listing has to carry package.json's version, name and mcpName,
 #             or the registry publish fails after the npm one.
+#   test    - that `unit` and `windows` passed, under the one name the branch
+#             protection of main requires.
 #   windows - the same suite on Windows. The code branches on the platform in
 #             a dozen places (process trees, the npm and npx shims, links,
 #             paths) and the tests carry their own win32 skips.
@@ -67,7 +69,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -85,6 +87,24 @@ jobs:
       - run: npm test
         env:
           A2UI5_MCP_NETWORK_TESTS: '1'
+
+  # The check the branch protection of `main` asks for by name. A matrix job
+  # reports as `unit (22)` and `unit (24)`, never under its own name, so with
+  # the matrix itself called `test` the required check would have stayed
+  # "expected" and no pull request could be merged. `always()`: a job skipped
+  # because what it needs failed counts as passed there.
+  test:
+    needs: [unit, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The suite passed on every Node release and on Windows
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "unit, windows: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   # The suite on Windows. It gates like the others: it was informational until
   # it had been green once, and its first run found nineteen tests that only
