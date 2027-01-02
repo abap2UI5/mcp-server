@@ -303,7 +303,11 @@ call. The answer names the file (`config`) and what chose it (`configFrom`).
 
 `scaffold_app` and `add_agent_setup` both execute app-template's own
 `template.json`, for the two kinds of project. `scaffold_app` hands back a
-whole NEW project, app class included, and writes nothing. `add_agent_setup`
+NEW project and writes nothing: first the app class with its sidecar, the
+abapGit metadata and the gates' configs, then a list of the rest, which
+`add_agent_setup` writes into the new folder from disk - or
+`npm create abap2ui5-app@latest <folder> -- --class <zcl_my_app>` writes the
+whole project in one command, without an agent. `add_agent_setup`
 is for the abapGit repository that already exists - most of them never
 started from the template - and does what
 `npm create abap2ui5-app -- --agent-setup` does there, by the template's

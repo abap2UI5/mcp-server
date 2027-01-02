@@ -243,7 +243,8 @@ One entry per trap: the rule, where it lives in the code, and the test that pins
   (`run_unit_tests`), `entryPointsCut`
   (`addons` without arguments), `build_log`'s
   `cut`; the backstop's `__answerGuardCut`). Older names outside it, kept
-  because a client reads them: `scaffold_app`'s `remaining`,
+  because a client reads them: `scaffold_app`'s `remaining` (and `tooLarge`, a
+  file over a whole answer: where to copy it from, never a part of it),
   `migrate_report`'s `files_left_out` (its fields are snake_case),
   `run_unit_tests`' `testsPerObject` + `testsNote`, `screenshot_view`'s
   per-view `notAttached`. A new paging field takes one of these names, and

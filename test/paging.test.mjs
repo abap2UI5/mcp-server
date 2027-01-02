@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fitResourceText } from '../lib/resources.mjs';
-import { ANSWER_BUDGET, sizeOf, takeWithin, takeSmallestWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer } from '../lib/budget.mjs';
+import { scaffoldPage, FIRST_PAGE } from '../lib/scaffold.mjs';
+import { ANSWER_BUDGET, sizeOf, takeWithin, fitSnapshot, fitUnitResult, fitFindings, fitRules, fitObject, fitVerifyStages, guardAnswer } from '../lib/budget.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LIMIT = 90_000; // characters: comfortably under the client's token cap for this kind of text
@@ -34,13 +35,14 @@ function fakes() {
   write('app-template/AGENTS.md', big('AGENTS'));
   write('app-template/skills/a/SKILL.md', big('SKILLA'));
   write('app-template/skills/b/SKILL.md', big('SKILLB'));
+  write('app-template/skills/b/guide.md', 'x'.repeat(ANSWER_BUDGET + 1)); // over a whole answer, as the real app-building guide is
   write('app-template/package.json', '{ "name": "app" }\n');
   write('app-template/src/zcl_app_001.clas.abap', 'CLASS zcl_app_001 DEFINITION PUBLIC.\nENDCLASS.\n');
-  write('app-template/src/zcl_app_001.clas.xml', '<CLSNAME>ZCL_APP_001</CLSNAME>\n');
+  write('app-template/src/zcl_app_001.clas.xml', '\ufeff<CLSNAME>ZCL_APP_001</CLSNAME>\n');
   write('app-template/template.json', JSON.stringify({
     placeholderClass: 'zcl_app_001',
     files: {
-      shared: ['AGENTS.md', 'skills/a/SKILL.md', 'abaplint.jsonc', 'skills/b/SKILL.md', 'package.json'],
+      shared: ['AGENTS.md', 'skills/a/SKILL.md', 'abaplint.jsonc', 'skills/b/SKILL.md', 'skills/b/guide.md', 'package.json'],
       named: ['src/zcl_app_001.clas.abap', 'src/zcl_app_001.clas.xml'],
     },
     substitutions: {
@@ -170,9 +172,42 @@ test('scaffold_app pages the template: the small files first, then every other o
       remaining = (page.remaining || []).map((r) => r.path);
     }
     assert.equal(remaining.length, 0, 'the pages end');
-    assert.equal(got.size, 7, 'every template file arrived exactly once');
+    assert.equal(got.size, 7, 'every template file that fits an answer arrived');
     assert.match(got.get('AGENTS.md'), /^# AGENTS/);
+
+    // the one that fits no answer was sent cut off, and written into the project like that
+    const guide = 'skills/b/guide.md';
+    for (const r of [first, await call('scaffold_app', { class: 'zcl_my_app', files: [guide] })]) {
+      assert.deepEqual(r.tooLarge.map((f) => [f.path, f.chars]), [[guide, ANSWER_BUDGET + 1]]);
+      assert.equal(fs.statSync(r.tooLarge[0].copyFrom).size, ANSWER_BUDGET + 1, 'and where the whole file is');
+      assert.ok(!r.files.some((f) => f.path === guide), 'never a part of it in `files`');
+      assert.ok(!(r.remaining || []).some((f) => f.path === guide), 'nor as something a next call would bring');
+    }
+
+    // the sidecar's byte order mark is invisible in the text: the answer names it
+    assert.deepEqual(first.files.filter((f) => f.bom).map((f) => f.path), ['src/zcl_my_app.clas.xml']);
+    assert.match(first.bom, /node -e ".*" src\/zcl_my_app\.clas\.xml$/);
   });
+});
+
+/* The whole template was 13 answers and 570,000 characters, its skills before
+ * its abaplint.jsonc. With an agentSetup the first answer is what only
+ * scaffold_app can give, and add_agent_setup writes the rest. */
+test('scaffoldPage: the class first, then the gates, then what add_agent_setup leaves out - the rest is named', () => {
+  const file = (name, n) => ({ file: name, path: name.replace('zcl_app_001', 'zcl_x'), text: 'x'.repeat(n) });
+  const spec = {
+    files: { shared: ['AGENTS.md', 'skill.md', 'abaplint.jsonc', 'package.json', 'lock.json', 'editor.json'], named: ['src/zcl_app_001.clas.abap'] },
+    substitutions: { class: { files: [] }, packageText: [], repo: [{ file: 'package.json', jsonKey: 'name' }] },
+    agentSetup: { files: { 'AGENTS.md': 'x', 'skill.md': 'x', 'abaplint.jsonc': 'x', 'package.json': 'x' }, sourceFolder: { edits: [{ file: 'abaplint.jsonc' }] } },
+  };
+  const files = [file('AGENTS.md', 5000), file('skill.md', 10), file('abaplint.jsonc', 7000), file('package.json', 900), file('lock.json', FIRST_PAGE - 10_000), file('editor.json', 90),
+    file('src/zcl_app_001.clas.abap', 3000)];
+  const first = scaffoldPage(files, spec, { first: true });
+  assert.deepEqual(first.taken.map((f) => f.path), ['src/zcl_x.clas.abap', 'abaplint.jsonc', 'package.json', 'editor.json']);
+  assert.deepEqual(first.rest.map((f) => f.path), ['AGENTS.md', 'skill.md', 'lock.json']);
+  assert.deepEqual(Object.keys(first.taken[0]), ['path', 'text'], 'the template\'s own file name stays inside');
+  const old = scaffoldPage(files, { ...spec, agentSetup: undefined }, { first: true });
+  assert.deepEqual(old.rest, [], 'a template without agentSetup: the page is filled, as add_agent_setup cannot write the rest');
 });
 
 /* read_app paged by raw characters while the answer is JSON: a class whose
@@ -645,10 +680,6 @@ test('the budget helpers keep order, always return one item, and prefer small fi
   const tail = '\n  ]\n}';
   assert.equal(JSON.stringify({ entries: [{ a: 1, b: 2 }] }, null, 2).length, head.length + sizeOf({ a: 1, b: 2 }, 2) + tail.length,
     'depth 2 is exactly how an entry of { entries: [...] } is written');
-  const files = [{ path: 'BIG', text: 'b'.repeat(ANSWER_BUDGET) }, { path: 'a', text: 'a' }, { path: 'c', text: 'c' }];
-  const { taken, rest } = takeSmallestWithin(files, 1000);
-  assert.deepEqual(taken.map((f) => f.path), ['a', 'c'], 'original order kept');
-  assert.deepEqual(rest.map((f) => f.path), ['BIG']);
 });
 
 test('fitSnapshot: a snapshot that fits is the same; long values are cut and read-only, then rows go from the end', () => {
