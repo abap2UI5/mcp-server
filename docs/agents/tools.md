@@ -244,6 +244,14 @@ and `interactApp` after every action - an event that dumps opens it too;
 also makes a UI5 module answered 404 an error that names it. Both kept
 apart from `booted`, which still says whether UI5 came up.
 
+**A backend that stops answering.** `timeout_ms` covers the page, UI5 and the
+app's FIRST roundtrip (`trackRoundtrips`): the frontend's shell meets the boot
+check before that one is answered, so an app looping in `main( )` was `ok`
+with an empty picture, and a first SELECT of more than 10 s too. Unanswered at
+the end it is an error, and `interact_app` performs nothing on such a screen.
+`page.evaluate` has no timeout of its own and never returns while a navigation
+hangs: every look at the page goes through `look`, which has one.
+
 **`a11y`** (lib/a11y.mjs). On the control tree (Element registry), not the
 DOM: an abap2UI5 developer writes controls and properties, and a DOM rule
 engine on UI5 reports UI5's internals. Measured on one page before choosing:

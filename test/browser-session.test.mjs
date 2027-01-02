@@ -35,7 +35,7 @@ function kept() {
   const ctx = { close: async () => { closed = true; for (const c of clicks) c.fail(gone()); } };
   const app = { cls: 'zcl_x', page, ctx, booted: true, errors: createErrorLog(), files: [], pendingFiles: [], inflight: { n: 0, last: 0 },
     onAbort: () => {}, cancelled: () => new Error('interact_app cancelled by the client') };
-  return { id: keepSession(app), clicks, ctx, closed: () => closed };
+  return { id: keepSession(app), app, clicks, ctx, closed: () => closed };
 }
 const click = (selector) => [{ action: 'click', selector }];
 const LIMIT = { timeout: 20000 };
@@ -98,4 +98,15 @@ test('a page closed under the script is said in words', LIMIT, async () => {
   await s.ctx.close();
   assert.match((await call).message, /^the page was closed while the script ran \(0 of 1 action\(s\) done\) - by a backend stop or build/);
   assert.equal(await closeSession(s.id), false);
+});
+
+test('an action whose roundtrip is still unanswered at the end is an error, not an ok with a note', LIMIT, async () => {
+  const s = kept();
+  s.app.roundtrips = { first: 'answered', oldest: () => 12600 };
+  const call = interactApp({ session: s.id, actions: click('#a'), close: true });
+  await until(() => s.clicks.length);
+  s.clicks[0].end();
+  const r = await call;
+  assert.equal(r.ok, false);
+  assert.match(r.errors[0], /^a roundtrip has not been answered for 12\.6 s, .*endless loop/);
 });

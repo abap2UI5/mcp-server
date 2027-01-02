@@ -107,7 +107,7 @@ test('drag draws on a canvas, read answers an attribute, save and a download lan
   process.env.A2UI5_MCP_SCREENSHOT_DIR = dir;
   // the framework's page carries this policy: an iframe may show a data: or
   // blob: document, a script may not fetch it - every `save` of one failed
-  const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "connect-src 'self'" }).end(PAGE));
+  const srv = http.createServer((req, res) => req.url !== '/stalled' && res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "connect-src 'self'" }).end(PAGE));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const ctx = await browser.newContext({ acceptDownloads: true });
   try {
@@ -141,6 +141,9 @@ test('drag draws on a canvas, read answers an attribute, save and a download lan
     const fetched = await saveResource(page, locate(page, own), own, 5000, state);
     assert.match(fetched.path, /-page\.html$/, 'a backend URL is fetched in the page');
     assert.equal(fs.readFileSync(fetched.path, 'utf8'), PAGE);
+
+    await page.evaluate(() => document.getElementById('dl').setAttribute('data-url', '/stalled'));
+    await assert.rejects(saveResource(page, locate(page, own), own, 300, state), /fetching it was not answered within 300 ms/);
 
     const download = page.waitForEvent('download');
     await page.click('#dl');
