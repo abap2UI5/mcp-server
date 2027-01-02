@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { outProblem, bundleOptions, SITE_MARKER, STATIC_TOOLS, ENCODED_PATHS } from '../lib/static-build.mjs';
+import { outProblem, clearSite, bundleOptions, SITE_MARKER, STATIC_TOOLS, ENCODED_PATHS } from '../lib/static-build.mjs';
 
 test('the site folder: new, empty or an earlier build_static\'s - never the project or a folder of somebody\'s own', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'static-'));
@@ -24,6 +24,23 @@ test('the site folder: new, empty or an earlier build_static\'s - never the proj
   assert.match(outProblem(project, project), /holds the project itself/);
   assert.match(outProblem(base, project), /holds the project itself/);
   assert.match(outProblem(path.join(project, 'site'), project), /inside the folder being built/);
+});
+
+test('the site folder is emptied before it is written, whatever its marker says - a link in it goes, its target stays', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'static-'));
+  const site = path.join(base, 'site');
+  fs.mkdirSync(path.join(site, 'resources'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'victim'), 'mine');
+  fs.writeFileSync(path.join(site, SITE_MARKER), 'not json');
+  fs.symlinkSync(path.join(base, 'victim'), path.join(site, 'index.html'));
+  clearSite(site, ['resources']);
+  assert.deepEqual(fs.readdirSync(site), ['resources']);
+  clearSite(site);
+  assert.deepEqual(fs.readdirSync(site), []);
+  assert.equal(fs.readFileSync(path.join(base, 'victim'), 'utf8'), 'mine');
+  clearSite(path.join(base, 'new'));
+  assert.ok(fs.statSync(path.join(base, 'new')).isDirectory());
+  fs.rmSync(base, { recursive: true, force: true });
 });
 
 test('the bundle: the Node stand-ins, the names kept for RTTI, the start class upper case', () => {
