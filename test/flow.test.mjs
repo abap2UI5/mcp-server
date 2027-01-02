@@ -131,6 +131,53 @@ test('a message whose text differs between the runs is asserted by its type, not
   assert.deepEqual(compareEssence(s, a), []);
 });
 
+/* A list whose rows are rebuilt per start, with what `cells(i, start)` says; PICK shows the picked row's ID. */
+function listApp(cells, { reverse = () => false } = {}) {
+  let starts = 0;
+  let rows = [];
+  const screen = (title) => ({
+    session: 'S', title, actions: [{ id: 'a1', event: 'PICK', enabled: true, scope: 'row', table: 't1' }],
+    tables: [{ id: 't1', path: '/T', rowCount: rows.length, rows }],
+  });
+  return {
+    async start() {
+      starts += 1;
+      rows = [0, 1, 2].map((i) => cells(i, starts));
+      if (reverse(starts)) rows.reverse();
+      return screen('List');
+    },
+    async act(session, { row }) { return screen(`picked ${rows[row].ID}`); },
+  };
+}
+
+test('the acted-on row is found by the cells that stay the same, not by a timestamp in it', async () => {
+  let clock = 0;
+  const stamped = (i) => ({ ID: `${i}`, NAME: `Name ${i}`, STAMP: `${clock += 1}` });
+  const { flow, dropped } = await recordFlow(listApp(stamped), { app: 'zcl_a', steps: [{ event: 'PICK', row: 1 }] }, { gapMs: 0 });
+  assert.deepEqual(flow.steps[0].rowIs, { ID: '1', NAME: 'Name 1' });
+  assert.equal(flow.steps[0].row, undefined);
+  assert.ok(dropped.includes('step 1: rowIs.STAMP'), dropped.join(', '));
+  assert.equal((await runFlow(listApp(stamped, { reverse: () => true }), flow)).ok, true);
+  const gone = await runFlow(listApp((i) => ({ ...stamped(i), ID: `${i + 7}` })), flow);
+  assert.match(gone.steps[1].error, /not in the table any more/);
+
+  // what is left fits several rows: the index tells them apart
+  const alike = (i) => ({ ID: `${i}-${clock += 1}`, NAME: 'same' });
+  const two = (await recordFlow(listApp(alike), { app: 'zcl_a', steps: [{ event: 'PICK', row: 1 }] }, { gapMs: 0 })).flow;
+  assert.deepEqual([two.steps[0].rowIs, two.steps[0].row], [{ NAME: 'same' }, 1]);
+  // no stable cell at all: the index alone
+  const none = (await recordFlow(listApp(() => ({ ID: `${clock += 1}` })), { app: 'zcl_a', steps: [{ event: 'PICK', row: 2 }] }, { gapMs: 0 })).flow;
+  assert.deepEqual([none.steps[0].rowIs, none.steps[0].row], [undefined, 2]);
+});
+
+test('the recording runs act on the same row wherever it is, as a replay does', async () => {
+  const app = listApp((i) => ({ ID: `${i}` }), { reverse: (n) => n % 2 === 0 });
+  const { flow, dropped } = await recordFlow(app, { app: 'zcl_a', steps: [{ event: 'PICK', row: 0 }] }, { gapMs: 0 });
+  assert.deepEqual(dropped, []);
+  assert.deepEqual(flow.steps[0].rowIs, { ID: '0' });
+  assert.equal(flow.steps[0].expect.title, 'picked 0');
+});
+
 test('ignore: an essence path the flow names is never compared', () => {
   const a = essence({ title: 'T', fields: [{ path: '/A', value: 1 }], texts: ['x'] });
   const b = essence({ title: 'T', fields: [{ path: '/A', value: 2 }], texts: [] });
