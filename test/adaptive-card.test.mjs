@@ -177,6 +177,29 @@ test('cardSubmitToAct: the documented mapping', () => {
   assert.throws(() => cardSubmitToAct(null, { event: 'X' }), /snapshot/);
 });
 
+test('cardSubmitToAct: of several actions with one event, the one pressed', () => {
+  const act = (id, args, more = {}) => ({ id, event: 'SORT', args, label: id, enabled: true, scope: 'screen', ...more });
+  const snap = (actions, rows = [{ ID: '1' }]) => ({
+    snapshotVersion: 1, session: 'S1', fields: [{ id: 'f1', path: '/NAME', kind: 'text', value: 'Ada' }], actions,
+    tables: [{ id: 't1', path: '/T', rows }, { id: 't2', path: '/U', rows: [{ ID: '9' }] }],
+  });
+  const event = (actions, data) => cardSubmitToAct(snap(actions), { event: 'SORT', ...data }).event;
+  const two = [act('a1', ['ASC']), act('a2', ['DESC'])];
+  assert.equal(event(two, { args: ['DESC'] }), 'a2', '"Down" sorted up');
+  assert.equal(event(two, { args: ['ASC'] }), 'SORT', 'the one the name fires anyway keeps the name');
+  assert.equal(event([act('a1', ['X']), act('a2', [])], {}), 'a2', 'the renderer writes no args for an action without any');
+  // resolved arguments: a field's value, a row's cell, a browser's null
+  assert.equal(event([act('a1', ['$model:/NAME']), act('a2', ['X'])], { args: ['X'] }), 'a2');
+  assert.equal(event([act('a1', ['$event']), act('a2', ['X'])], { args: ['X'] }), 'a2', 'a known match before an argument nothing is known about');
+  const perRow = [act('a1', ['$row:ID'], { scope: 'row', table: 't1' }), act('a2', ['$row:ID'], { scope: 'row', table: 't2' })];
+  assert.equal(event(perRow, { row: 0, args: ['9'] }), 'a2');
+  assert.equal(event(perRow, { row: 0, args: ['1'] }), 'SORT');
+  // a disabled one cannot have been pressed, and a payload that fits none falls back to the name
+  assert.equal(event([act('a1', ['ASC'], { enabled: false }), act('a2', ['DESC'])], { args: ['DESC'] }), 'SORT');
+  assert.equal(event(two, {}), 'SORT');
+  assert.equal(event(two, { args: ['OTHER'] }), 'SORT');
+});
+
 test('the card travels as an embedded resource; the format is off by default', () => {
   assert.deepEqual(APP_FORMATS, ['snapshot', 'adaptive-card']);
   assert.equal(defaultAppFormat({}), 'snapshot');

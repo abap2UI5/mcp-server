@@ -589,12 +589,12 @@ maps to ONE `app_act` (`cardSubmitToAct(snapshot, payload)` in
 | Submitted | app_act argument |
 | --- | --- |
 | `data.session` | `session` (the snapshot's when absent) |
-| `data.event` | `event` (the event name: the first enabled action of that name, the row action when `row` is given) |
+| `data.event` | `event` (the event name: the first enabled action of that name, the row action when `row` is given) - or the action's id when several share the name and `data.args` says another than the first was pressed |
 | `data.row` | `row` |
 | `"/PATH": value`, `"/TAB/<row>/<COL>": value` (`#n` duplicates folded) | `values["/PATH"]` - only when it differs from the snapshot; `"true"`/`"false"` of a boolean become booleans, a multi-select's `"A,B"` becomes `["A","B"]` |
 | `data.box: "<button>"` | `event`: the message box close action, `args`: the button at its `$action` position; a box without `onClose` maps to nothing (`null`) |
 | `data.client: ["CONTROL_GLOBAL","VIEW_SLOTS","destroy","POPUP"\|"POPOVER"]` | `event: "@CLOSE_POPUP"` / `"@CLOSE_POPOVER"` |
-| `data.args`, `data.refs` | dropped - app_act computes the arguments from the model at act time, after the edits |
+| `data.args`, `data.refs` | not sent - app_act computes the arguments from the model at act time, after the edits |
 | any other `data.client` | refused: a frontend action only a browser performs |
 
 What the card shows is the renderer's portable profile v1 (its README lists
