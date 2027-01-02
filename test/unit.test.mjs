@@ -1447,6 +1447,24 @@ test('the searches take a query as it is asked', () => {
   }
 });
 
+/* Pages that carry every word of a question somewhere tie on rank, and the
+ * tie went by path: "navigation between apps" answered ten pages of
+ * advanced/ and configuration/ before the navigation chapter. */
+test('of the docs pages with every term, the one about them comes first', () => {
+  const pages = [
+    { path: 'advanced/agents', text: '# Agents\n\nNavigation between two apps, in passing. Install it.\n' },
+    { path: 'advanced/long', text: `# Long\n\n${'## Part\n\nnavigation between apps\n\n'.repeat(3)}${'## Other\n\nnothing\n\n'.repeat(9)}` },
+    { path: 'configuration/installation', text: '# Deployment Scenarios\n\nWhat to pull.\n' },
+    { path: 'cookbook/navigation/inner_app', text: '# Navigation\n\nHow it works between your apps.\n\n## Call\n\nx\n' },
+    { path: 'resources/http', text: '# HTTP\n\n## Installation\n\nSteps.\n' },
+  ];
+  assert.deepEqual(searchDocs({ query: 'navigation between apps', pages }).map((h) => h.path),
+    ['cookbook/navigation/inner_app', 'advanced/agents', 'advanced/long'],
+    'the title first, then the page the words are more of - not the longest');
+  assert.deepEqual(searchDocs({ query: 'install', pages }).map((h) => h.path),
+    ['configuration/installation', 'resources/http', 'advanced/agents'], 'the file name counts as a title');
+});
+
 /* One word the documents do not use took the others down with it. */
 test('a docs query no page carries whole answers the pages that carry the most of it', () => {
   const near = closestDocs('value help suggestion hilfe', DOC_PAGES);
