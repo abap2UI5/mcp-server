@@ -28,6 +28,9 @@ test('a missing class is told apart from a handler that failed', () => {
   assert.equal(isMissingHandler(new Error('Class ZCL_X does not implement IF_HTTP_EXTENSION')), true);
   assert.equal(isMissingHandler(new Error('division by zero')), false);
   assert.equal(isMissingHandler(undefined), false);
+  const own = new CX_SY_CREATE_OBJECT_ERROR();
+  own.stack = 'Error\n    at Object.createObject (/x/runtime/build/src/statements/create_object.js:9:1)\n    at zcl_x.if_http_extension$handle_request (file:///x/apps/project/zcl_x.clas.mjs:55:9)';
+  assert.equal(isMissingHandler(own), false, 'the handler ran: the class it could not create is another one');
 });
 
 /* A plain http server with the route mounted the way the host mounts it. */
@@ -93,10 +96,67 @@ test('call_handler sends method, path, query and body and returns the answer', a
   });
 });
 
+test('call_handler answers what the handler sent: its headers, a redirect, a binary body', async () => {
+  const pdf = Buffer.from('255044462D312E34FFD8FF00C3', 'hex');
+  const createHandler = () => async (req, res) => {
+    const what = new URL(req.url, 'http://x').searchParams.get('what');
+    if (what === 'pdf') { res.setHeader('content-type', 'application/pdf'); res.setHeader('content-disposition', 'attachment'); res.end(pdf); return; }
+    if (what === 'big') { res.setHeader('content-type', 'image/png'); res.end(Buffer.alloc(9000, 0xff)); return; }
+    if (what === 'latin') { res.setHeader('content-type', 'text/plain; charset=iso-8859-1'); res.end(Buffer.from([0x61, 0xff])); return; }
+    if (what === 'move') { res.statusCode = 302; res.setHeader('location', '/elsewhere'); res.end(); return; }
+    res.setHeader('content-type', 'application/octet-stream');
+    res.end('a,b\n');
+  };
+  await withServer(createHandler, async (baseUrl) => {
+    const get = (what) => callHandler({ baseUrl, className: 'ZCL_X', query: { what } });
+    assert.deepEqual(await get('pdf'), {
+      status: 200, content_type: 'application/pdf', headers: { 'content-disposition': 'attachment' },
+      body: pdf.toString('base64'), encoding: 'base64', bytes: 13, truncated: false,
+    });
+    const big = await get('big');
+    assert.deepEqual([big.body.length, big.bytes, big.truncated], [4000, 9000, true], 'a binary body is cut short');
+    assert.equal((await get('latin')).encoding, undefined, 'a text type stays text');
+    const move = await get('move');
+    assert.deepEqual([move.status, move.headers], [302, { location: '/elsewhere' }], 'the redirect is the answer, not followed');
+    const plain = await get('csv');
+    assert.deepEqual([plain.body, plain.encoding, plain.headers], ['a,b\n', undefined, undefined], 'text under a binary type is text');
+  });
+});
+
+test('a handler that raises is answered with the exception\'s class and text, and the methods it came through', async () => {
+  class cx_sy_zerodivide extends Error {
+    async get_text() { return { get: () => 'Division by zero.' }; }
+  }
+  const createHandler = () => async () => {
+    const e = new cx_sy_zerodivide();
+    e.stack = 'Error\n    at throwError (/x/runtime/build/src/throw_error.js:15:23)\n    at zcl_x.total (file:///x/apps/project/zcl_x.clas.mjs:31:26)\n'
+      + '    at async zcl_x.if_http_extension$handle_request (file:///C:/x/apps/zcl_x.clas.mjs:55:9)\n    at async file:///x/apps/host.mjs:3:1';
+    throw e;
+  };
+  await withServer(createHandler, async (baseUrl) => {
+    const res = await callHandler({ baseUrl, className: 'ZCL_X' });
+    assert.equal(res.status, 500);
+    assert.equal(res.body, 'abap2ui5 npm host: ZCL_X failed: cx_sy_zerodivide: Division by zero.\n  at zcl_x.total (zcl_x.clas)\n  at zcl_x.if_http_extension~handle_request (zcl_x.clas)\n');
+  });
+});
+
+test('a handler that never answers, and a backend that is gone, are named as that', async () => {
+  const open = [];
+  await withServer(() => async (req, res) => { open.push(res); await new Promise(() => {}); }, async (baseUrl) => {
+    await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', timeoutMs: 200 }), /ZCL_X did not answer within .*backend \{ action: "restart" \}/);
+    for (const res of open) res.destroy();
+  });
+  let gone;
+  await withServer(() => async () => {}, async (baseUrl) => { gone = baseUrl; });
+  await assert.rejects(callHandler({ baseUrl: gone, className: 'ZCL_X' }), /the request to ZCL_X failed: .*backend \{ action: "status" \}/);
+});
+
 test('call_handler refuses what it would have to guess', async () => {
   const baseUrl = 'http://127.0.0.1:9';
   await assert.rejects(callHandler({ baseUrl, className: '/ABC/CL_X' }), /class must be an ABAP class name/);
   await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', method: 'TRACE' }), /method must be one of/);
+  await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', body: { a: 1 } }), /a GET request carries no body \(GET is the default\) - pass method POST/);
+  await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', method: 'HEAD', body: 'x' }), /a HEAD request carries no body - /);
   await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', path: 'a?b=1' }), /put parameters into `query`/);
   await assert.rejects(callHandler({ baseUrl, className: 'ZCL_X', path: '../x' }), /without \? or # or \.\./);
 });
