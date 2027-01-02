@@ -559,6 +559,39 @@ test('a template checkout without agentSetup is reported, not guessed at', async
 
 // ------------------------------------------- against the template's own ----
 
+/* A CLAUDE.md or .mcp.json the project has was "skipped - already there" and
+ * nothing more: the AGENTS.md just written was never read, the server never
+ * registered. */
+test('a kept CLAUDE.md that names no AGENTS.md, and an .mcp.json without this server, are warnings', async () => {
+  const template = fakeTemplate();
+  const kept = (r) => r.warnings.filter((w) => /is the project's own/.test(w));
+  const cases = [
+    [{ 'CLAUDE.md': '# Mine\n', '.mcp.json': '{ "mcpServers": {} }\n' }, [/^CLAUDE\.md .*`@AGENTS\.md`/, /^\.mcp\.json .*"abap2ui5": \{/]],
+    [{ 'CLAUDE.md': '# Mine\n\n@AGENTS.md\n', '.mcp.json': '{ "mcpServers": { "abap2ui5": {} } }\n' }, []],
+    [{}, []],
+  ];
+  try {
+    await withServer(template, async (call) => {
+      for (const [files, expected] of cases) {
+        const project = fakeProject('src', files);
+        try {
+          // the first run, a dry run before it, and a second one all say it
+          for (const args of [{ dry_run: true }, {}, {}]) {
+            const found = kept(await call({ project_dir: project, ...args }));
+            assert.equal(found.length, expected.length, found.join('\n'));
+            expected.forEach((re, i) => assert.match(found[i], re));
+          }
+          if (files['CLAUDE.md']) assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), files['CLAUDE.md'], 'said, not edited');
+        } finally {
+          fs.rmSync(project, { recursive: true, force: true });
+        }
+      }
+    });
+  } finally {
+    fs.rmSync(template, { recursive: true, force: true });
+  }
+});
+
 /* The create package (create/agent-setup.mjs) is the template's own executor
  * of agentSetup; this server is a second one. Same template, same project,
  * same plan - action by action and byte by byte, warnings included. */
