@@ -6,7 +6,7 @@
 // have not run on GitHub yet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedClassFiles, isApp, classOfFile, checkManifest, commentBody, linkPolicy, MARKER } from '../lib/pr-preview.mjs';
+import { changedClassFiles, isApp, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MARKER } from '../lib/pr-preview.mjs';
 import { parseArgs } from '../scripts/pr-preview.mjs';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
@@ -51,6 +51,37 @@ test('a manifest is taken only in its shape: names, commits, links and pictures 
   assert.equal(checkManifest(m, read).apps[0].after.error, 'boom  x   b  ');
 });
 
+test('a class of the Y namespace is an app like any other', () => {
+  const m = good();
+  m.apps = [{ class: 'ycl_app', file: 'src/ycl_app.clas.abap', after: { picture: 'ycl_app-after.png' } }];
+  assert.equal(checkManifest(m, () => PNG).apps[0].class, 'ycl_app');
+  m.apps[0].class = 'xcl_app';
+  assert.throws(() => checkManifest(m, () => PNG), /no class name/);
+});
+
+test('an error is shown beside the picture too, as code: no link, no mention, no end of the cell', () => {
+  const m = good();
+  m.apps[0].before = { error: 'no | such @octocat [x](https://evil.example)' };
+  m.apps[0].after.error = 'Application Error';
+  const body = commentBody(checkManifest(m, () => PNG), { imageUrl: (n) => n, links: false });
+  const row = body.split('\n').find((l) => l.startsWith('| did not boot'));
+  assert.equal(row, '| did not boot: `no   such @octocat [x](https://evil.example)` | <img src="zcl_app-after.png" width="400" alt="zcl_app after"><br>with an error: `Application Error` |');
+});
+
+test('a failed build says why, and apps past the limit are counted', () => {
+  assert.equal(buildReason([
+    'transpile: 2 dev object(s)', 'Error: check_syntax, "x" not found, zcl_a.clas.abap:7', 'npm build: the transpiler exited 1:', 'Error: check_syntax',
+  ].join('\n')), 'Error: check_syntax, "x" not found, zcl_a.clas.abap:7');
+  assert.equal(buildReason('npm build: Error: one\nlast'), 'npm build: Error: one');
+  assert.equal(buildReason('one\nbuild in progress\n'), 'build in progress');
+  assert.equal(buildReason(undefined), 'no reason given');
+  const shown = (omitted) => commentBody(checkManifest({ ...good(), ...(omitted === undefined ? {} : { omitted }) }, () => PNG), { imageUrl: (n) => n, links: false });
+  assert.match(shown(3), /3 more changed apps not shown/);
+  assert.match(shown(1), /1 more changed app not shown/);
+  assert.doesNotMatch(shown(undefined), /not shown/, 'a manifest of an older version has no count');
+  assert.throws(() => shown('<b>'), /omitted/);
+});
+
 test('links: on a public repository, not on a private one unless always, and the comment says which', () => {
   assert.deepEqual(linkPolicy('auto', false), { links: true, note: null });
   assert.equal(linkPolicy('auto', true).links, false);
@@ -81,7 +112,7 @@ test('the text of a failed boot is shown, never rendered: no link, picture, ment
   assert.equal(row.split('|').length, 4, 'two cells');
   assert.match(row, /^\| - \| did not boot: `[^`|]*\[a\]\(https:[^`|]*@octo\/all[^`|]*` \|$/, 'one code span holds all of it');
   m.apps[0].after = { error: '`|`' };
-  assert.match(commentBody(checkManifest(m, () => null), { imageUrl: (n) => n, links: false }), /did not boot: `no picture`/);
+  assert.match(commentBody(checkManifest(m, () => null), { imageUrl: (n) => n, links: false }), /did not boot: no picture/);
 });
 
 test('abap2ui5-preview: its arguments', () => {

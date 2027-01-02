@@ -26,7 +26,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { changedClassFiles, isApp, classOfFile, checkManifest, commentBody, linkPolicy, MANIFEST_VERSION, MAX_APPS } from '../lib/pr-preview.mjs';
+import { changedClassFiles, isApp, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MANIFEST_VERSION, MAX_APPS } from '../lib/pr-preview.mjs';
 
 const TOOL = 'abap2ui5-preview';
 const COMMENT_MAX = 60_000;
@@ -73,8 +73,8 @@ async function shoot(opts) {
       return null;
     }
   };
-  const apps = candidates
-    .filter((f) => isApp(read(opts.head, f)) || (opts.base && isApp(read(opts.base, f))))
+  const changedApps = candidates.filter((f) => isApp(read(opts.head, f)) || (opts.base && isApp(read(opts.base, f))));
+  const apps = changedApps
     .slice(0, MAX_APPS)
     .map((file) => ({ class: classOfFile(file), file }));
   for (const app of apps) {
@@ -90,7 +90,7 @@ async function shoot(opts) {
     try {
       for (const p of opts.paths) if (fs.existsSync(path.join(dir, p))) deployFolder({ dir: path.join(dir, p) });
       const built = await buildBackend({ mode: 'auto', withLint: false, onLine: () => {} });
-      if (!built.ok) throw new Error(`the build failed: ${String(built.reason || '').split('\n')[0]}`);
+      if (!built.ok) throw new Error(`the build failed: ${buildReason(built.tail)}`);
       await startBackend();
       for (const a of present) {
         const r = await runApp({ className: a.class, timeoutMs: 90000, viewport: { width: 1280, height: 800 } });
@@ -107,9 +107,10 @@ async function shoot(opts) {
       await stopBackend().catch(() => {});
     }
   }
-  const manifest = { manifestVersion: MANIFEST_VERSION, pr: Number(opts.pr), headSha: opts.headSha, baseSha: opts.baseSha, apps };
+  const manifest = { manifestVersion: MANIFEST_VERSION, pr: Number(opts.pr), headSha: opts.headSha, baseSha: opts.baseSha, apps, omitted: changedApps.length - apps.length };
   fs.writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   process.stderr.write(`${TOOL}: ${apps.length} app(s) - ${apps.map((a) => a.class).join(', ') || 'none changed'}\n`);
+  for (const a of apps) for (const [side] of sides) if (a[side] && a[side].error) process.stderr.write(`${TOOL}: ${a.class} ${side}: ${a[side].error.replace(/\s+/g, ' ')}\n`);
   return 0;
 }
 
