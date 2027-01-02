@@ -102,6 +102,35 @@ test('a fact that differs between the recording runs is not asserted, and said s
   assert.equal((await runFlow(fakeApp({ clock: true }), flow)).ok, true);
 });
 
+test('a message whose text differs between the runs is asserted by its type, not as absent', async () => {
+  // "Saved at <time>": dropping the message recorded "no message", and every replay of the unchanged app failed
+  const app = (extra = [], text = (n) => `Saved at ${n}`) => {
+    let n = 0;
+    return {
+      async start() { return { session: 'S', title: 'T', messages: [] }; },
+      async act() {
+        n += 1;
+        return { session: 'S', title: 'T', messages: [{ type: 'success', text: text(Math.random() + n) }, { type: 'info', text: 'Order 1' }, ...extra] };
+      },
+    };
+  };
+  const { flow, dropped } = await recordFlow(app(), { app: 'zcl_a', steps: [{ event: 'SAVE' }] }, { gapMs: 0 });
+  assert.deepEqual(dropped, ['step 1: messages.text']);
+  assert.deepEqual(flow.steps[0].expect.messages, [{ text: 'Order 1', type: 'info' }, { type: 'success' }]);
+  assert.equal((await runFlow(app(), flow)).ok, true);
+  const extra = await runFlow(app([{ type: 'error', text: 'Posting failed' }]), flow);
+  assert.deepEqual(extra.steps[1].differences.map((d) => d.at), ['messages'], 'an extra message is still a change');
+  const gone = JSON.parse(JSON.stringify(flow));
+  gone.steps[0].expect.messages.push({ type: 'success' });
+  assert.equal((await runFlow(app(), gone)).ok, false, 'a message that does not come is one too');
+  // runs that do not even agree on the messages' types assert none
+  const a = essence({ messages: [{ type: 'error', text: 'x' }] });
+  const { essence: s, dropped: d } = stableEssence(a, essence({ messages: [] }));
+  assert.equal(s.messages, undefined);
+  assert.deepEqual(d, ['messages']);
+  assert.deepEqual(compareEssence(s, a), []);
+});
+
 test('ignore: an essence path the flow names is never compared', () => {
   const a = essence({ title: 'T', fields: [{ path: '/A', value: 1 }], texts: ['x'] });
   const b = essence({ title: 'T', fields: [{ path: '/A', value: 2 }], texts: [] });

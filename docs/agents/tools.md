@@ -191,7 +191,9 @@ actions are no part of the essence and rows are a canonically sorted
 multiset; a step's `row` is recorded as `rowIs` (the row's content) and
 found again by content; `recordFlow` runs the steps three times
 (`gapMs` apart) and `stableEssence` drops what any run did not repeat -
-answered as `notAsserted`; the rest goes into `ignore` (essence paths, a
+answered as `notAsserted` (of a message only the text: `{ type }` alone still
+asserts that one of that type comes, where leaving it out would assert that
+none does); the rest goes into `ignore` (essence paths, a
 prefix covers its children). `runFlow` stops a flow at a step whose act
 fails and goes on past a step whose screen differs. Where flows are found:
 `flowsDirOf` - the first `flows` folder at or above the class file or the
