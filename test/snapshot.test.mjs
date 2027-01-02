@@ -878,3 +878,21 @@ test('a cell that is a layout shows the bound controls inside it, under its head
   assert.deepEqual(t.editableCells, ['N']);
   assert.match(s.unsupported.join('\n'), /^List bound to SUBS in the rows of table t1 \(main\) - a list inside a row, its entries are not described$/m);
 });
+
+test('the upper end of a range and the bound tab of a tab bar are fields', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<RangeSlider tooltip="Price" value="{/LO}" value2="{/HI}"/><DateRangeSelection tooltip="When" dateValue="{/D1}" secondDateValue="{/D2}"/><RangeSlider value="{/LO}"/>'
+      + '<IconTabBar selectedKey="{/TAB}" select=".eB([\'TAB\'])"><items><IconTabFilter key="a" text="A"><Text text="in a"/></IconTabFilter><IconTabSeparator/>'
+      + '<IconTabFilter key="b" text="B"><Input value="{/X}"/></IconTabFilter><IconTabFilter text="no key"/></items></IconTabBar><IconTabBar selectedKey="a"/>',
+    ), { LO: 1, HI: 9, D1: '2026-01-01', D2: '2026-01-31', TAB: 'a', X: 'x' }),
+  });
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label, f.kind, f.value]), [
+    ['/LO', 'Price', 'number', 1], ['/HI', 'Price (to)', 'number', 9],
+    ['/D1', 'When', 'date', '2026-01-01'], ['/D2', 'When (to)', 'date', '2026-01-31'],
+    ['/LO', 'LO', 'number', 1], ['/TAB', 'selected tab', 'choice', 'a'], ['/X', 'X', 'text', 'x'],
+  ]);
+  assert.deepEqual(byLabel(s, 'selected tab').values, [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }]);
+  assert.ok(s.texts.includes('in a'), 'the tabs\' content is still described');
+  assert.equal(byEvent(s, 'TAB').label, 'select');
+});

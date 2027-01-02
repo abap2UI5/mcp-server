@@ -144,6 +144,7 @@ so far, all additive:
 | `messages[].source` `popover`, `messageview` | the items of a `sap.m.MessagePopover` / `sap.m.MessageView` |
 | `messages[].subtitle`, `messages[].description` | optional, on those items |
 | `tables[].control` any other control with a bound aggregation | a FlexBox of tiles, a Carousel, an IconTabBar, Breadcrumbs (see [tables](#tables)); the wires of its template are row actions |
+| `fields[]` of a tab bar's `selectedKey` and of a range's upper end | see [fields](#fields) |
 | `tables[].columns` of a layout cell | an HBox or a VBox as a table cell: the bound controls inside it, where it was one `COL<n>` without a value |
 
 ### fields
@@ -181,6 +182,12 @@ path:
 | `sap.m.ComboBox` | `selectedKey` (or `value`) | `choice` |
 | `sap.m.MultiComboBox` | `selectedKeys` | `multichoice` |
 | `sap.m.RadioButtonGroup` | `selectedIndex` | `choice` (keys are indexes) |
+| `sap.m.IconTabBar`, `IconTabHeader` | `selectedKey` | `choice` (labelled `selected tab`; its tabs are described as the screen's content all the same) |
+
+The upper end of a range is a field of its own, `<label> (to)`: `value2` of a
+`RangeSlider`, `secondDateValue` of a `DateRangeSelection`. Pressing a tab
+writes its key before `select` fires, so an act that presses one fills the
+field and fires the event.
 
 With the linter's UI5 metadata (`@abap2ui5/linter/properties`,
 `loadSnapshot()`) a control missing from the table inherits the entry of its
@@ -747,7 +754,8 @@ What differs from Contract B as first written, and why:
   properties - pass what the app reads).
 - Client-only state: a table's selection without a `selected` binding, a
   growing table's loaded page, the open tab
-  of an IconTabBar (all tabs' content is described), scroll position, focus.
+  of an IconTabBar without a bound `selectedKey` (all tabs' content is
+  described either way), scroll position, focus.
 - Named models (`i18n`, `device`, `message`, OData models in switch mode),
   XML templating (`template:repeat`), element bindings (`bindElement`).
 - Custom controls (`z2ui5.cc.*` other than the MessageManager, any
