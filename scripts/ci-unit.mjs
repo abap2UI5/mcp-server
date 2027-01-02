@@ -49,7 +49,8 @@
  *      `failed` - its first failure - and `failures`, all of them). Exit 1 on a failing test, 2 on a
  *      failed build, a class that would not transpile or an object that
  *      could not be deployed (a namespaced name), a --class without a test
- *      include or a --method no test method answers to, 0 otherwise.
+ *      include, a path that is not there or a --method no test method
+ *      answers to, 0 otherwise.
  *
  * What it deliberately does not do: lint (the project's own abaplint job
  * does that, against the same pin) and boot (run_app needs a browser; the
@@ -297,10 +298,18 @@ async function main(argv) {
    * out only after the framework install and the backend build - a minute
    * or more of a CI job, and the tens of minutes of a full build on a
    * checkout - to end with the same exit 2. */
+  /* One of several paths that is not there was left out without a word: a
+   * misspelt or renamed second folder took its tests out of the run, and
+   * the job stayed green on the first one's. */
+  const gone = opts.paths.filter((p) => !fs.existsSync(p));
+  if (gone.length && gone.length < opts.paths.length) {
+    log(`no such path: ${gone.join(', ')} (in ${process.cwd()}) - its tests would be left out of the run`);
+    return 2;
+  }
   const objects = collectObjects(opts.paths);
   const classes = objects.filter((o) => o.type === 'clas');
   if (!classes.length) {
-    log(`no *.clas.abap under ${opts.paths.join(', ')}`);
+    log(`no *.clas.abap under ${opts.paths.join(', ')}${gone.length ? ` - no such path in ${process.cwd()}` : ''}`);
     return 2;
   }
   const unknown = opts.classes.filter((n) => !classes.some((c) => c.name === n));
