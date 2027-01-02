@@ -311,6 +311,23 @@ test('the breaker under parallel calls: a wrong password reaches the system once
   assert.ok(all.slice(1).every((r) => r.status === 'rejected' && /once already/.test(r.reason.message)));
 });
 
+test('the breaker under parallel calls holds after an answer that proves no logon (a 503 while the system starts)', async () => {
+  let calls = 0;
+  let up = false;
+  const sys = createSystemHttp(cfg(), {
+    request: async () => {
+      if (!up) return { status: 503, headers: {}, body: '' };
+      calls++;
+      await new Promise((r) => setTimeout(r, 10));
+      return { status: 401, headers: {}, body: '' };
+    },
+  });
+  assert.equal((await sys.send('https://h/a')).status, 503);
+  up = true;
+  await Promise.allSettled(['b', 'c', 'd', 'e'].map((p) => sys.send(`https://h/${p}`)));
+  assert.equal(calls, 1, 'the wrong password reached the system once');
+});
+
 test('accepted once, requests run side by side; parallel first calls ask the password command once', async () => {
   let asked = 0;
   let open = 0;

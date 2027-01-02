@@ -39,7 +39,8 @@ share a tool name inside one server.
   logons and an agent retries, so a `401` trips `createSystemHttp`: every
   later request with the same password is refused by `ready()` without
   being sent, until the server restarts or the password command answers a
-  different one. The handlers call `sys.ready()` before the client, so the
+  different one. Requests go one at a time until a 2xx proved the logon -
+  a gateway's 503 proves nothing. The handlers call `sys.ready()` before the client, so the
   refusal reads as itself rather than as "the backend did not answer". The
   `401`'s body is replaced by a sentence (the system's logon page is HTML
   noise) - the client shows it as `HTTP 401: ...`.
