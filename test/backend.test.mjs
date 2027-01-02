@@ -27,6 +27,10 @@ const K = (() => { try { return JSON.parse(fs.readFileSync(new URL('./knobs.json
 const s = http.createServer((req, res) => {
   res.end('ok');
   // an app in an endless loop: the main thread never comes back
+  if (req.url === '/crash') {
+    console.error('FATAL ERROR: the app took the process down\\n 1: 0x57ddaac node::OOMErrorHandler() [node]');
+    res.on('finish', () => process.exit(7));
+  }
   if (req.url === '/loop') res.on('finish', () => { for (;;); });
 });
 let stopping = false; // a SIGTERM before the delayed listen: never listens
@@ -421,6 +425,26 @@ test('a backend stuck in an app\'s endless loop is refused by a start and named 
     backendTiming.answerMs = was;
     await stopBackend();
   }
+});
+
+/* A backend that dies under a call: the call saw a dropped connection, what
+ * the process printed was thrown away, and the next start hid that it ever
+ * happened. */
+test('the status says how a backend that crashed ended, until a stop', async () => {
+  await startBackend();
+  assert.equal('lastCrash' in backendStatus(), false);
+  try {
+    http.get({ host: '127.0.0.1', port: PORT, path: '/crash' }, (r) => r.resume()).on('error', () => {});
+    await until(() => !backendStatus().running, 'the crash');
+    await until(() => backendStatus().lastCrash.stderr !== '(nothing printed)', 'the crash output');
+    const { lastCrash } = backendStatus();
+    assert.equal(lastCrash.exit, 7);
+    assert.equal(lastCrash.stderr, 'FATAL ERROR: the app took the process down');
+    assert.equal((await startBackend()).lastCrash.exit, 7, 'the next start hides the crash');
+  } finally {
+    await stopBackend();
+  }
+  assert.equal('lastCrash' in backendStatus(), false);
 });
 
 /* A stop during a start: the child is `server` only once it listens, so
