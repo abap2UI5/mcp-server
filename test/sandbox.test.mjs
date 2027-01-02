@@ -103,6 +103,10 @@ test('frameworkLintConfig retargets app-template\'s config at the sandbox with t
   assert.equal(cfg.rules.check_syntax, true);
   assert.equal(cfg.rules.object_naming.clas, '^[ZY]', 'the customer namespace, like the corpus config');
   assert.equal(cfg.rules.object_naming.patternKind, 'required');
+  // what deploy_folder writes is an allowed type under the template's rules, and only under those
+  const types = '{"rules":{"allowed_object_types":{"allowed":["CLAS","DEVC","INTF","TABL"]}}}';
+  assert.deepEqual(frameworkLintConfig(types).rules.allowed_object_types.allowed, ['CLAS', 'DEVC', 'INTF', 'TABL', 'DTEL', 'DOMA', 'TTYP']);
+  assert.deepEqual(frameworkLintConfig(types, { keepNaming: true }).rules.allowed_object_types.allowed, ['CLAS', 'DEVC', 'INTF', 'TABL'], 'a project decides for itself');
   // a template without object_naming stays without it
   assert.equal(frameworkLintConfig('{"rules":{}}').rules.object_naming, undefined);
 });
@@ -121,7 +125,7 @@ test('the framework clone lands in the workspace, which the env var moves', () =
     assert.equal(workspaceRoot(), path.join(os.homedir(), '.abap2ui5-mcp'));
     assert.equal(frameworkCloneDir(), path.join(os.homedir(), '.abap2ui5-mcp', 'abap2UI5'));
     process.env.A2UI5_MCP_WORKSPACE = '/somewhere/else';
-    assert.equal(frameworkCloneDir(), path.join('/somewhere/else', 'abap2UI5'));
+    assert.equal(frameworkCloneDir(), path.resolve('/somewhere/else', 'abap2UI5'));
   } finally {
     if (saved === undefined) delete process.env.A2UI5_MCP_WORKSPACE;
     else process.env.A2UI5_MCP_WORKSPACE = saved;
@@ -170,6 +174,8 @@ test('the CI runner reads the project\'s framework pin, collects classes, interf
     // a table and a data element are their XML alone
     fs.writeFileSync(path.join(root, 'src', 'zmcp_note.tabl.xml'), '<x/>');
     fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_note_text.dtel.xml'), '<x/>');
+    fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_status.doma.xml'), '<x/>');
+    fs.writeFileSync(path.join(root, 'src', 'sub', 'zmcp_tab.ttyp.xml'), '<x/>');
     const objects = collectObjects([path.join(root, 'src')]).sort((a, b) => a.name.localeCompare(b.name));
     assert.deepEqual(objects.map((o) => [o.name, o.type, o.testclasses, o.files.map((f) => f.name).sort()]), [
       ['zcl_a', 'clas', true, ['zcl_a.clas.abap', 'zcl_a.clas.testclasses.abap', 'zcl_a.clas.xml']],
@@ -177,9 +183,11 @@ test('the CI runner reads the project\'s framework pin, collects classes, interf
       ['zif_x', 'intf', false, ['zif_x.intf.abap', 'zif_x.intf.xml']],
       ['zmcp_note', 'tabl', false, ['zmcp_note.tabl.xml']],
       ['zmcp_note_text', 'dtel', false, ['zmcp_note_text.dtel.xml']],
+      ['zmcp_status', 'doma', false, ['zmcp_status.doma.xml']],
+      ['zmcp_tab', 'ttyp', false, ['zmcp_tab.ttyp.xml']],
     ]);
     fs.rmSync(path.join(root, 'src', 'zmcp_note.tabl.xml'));
-    fs.rmSync(path.join(root, 'src', 'sub', 'zmcp_note_text.dtel.xml'));
+    for (const f of ['zmcp_note_text.dtel.xml', 'zmcp_status.doma.xml', 'zmcp_tab.ttyp.xml']) fs.rmSync(path.join(root, 'src', 'sub', f));
 
     // written under the sandbox's name gate: a namespaced object or one that is there twice is refused, the rest copied as it is
     fs.writeFileSync(path.join(root, 'src', '#ns#cl_y.clas.abap'), 'CLASS /ns/cl_y');
@@ -321,6 +329,27 @@ test('the CI runner refuses a path without classes before it installs anything',
     });
     assert.equal(res.status, 2, res.stderr);
     assert.match(res.stderr, /no \*\.clas\.abap under no-such-dir/);
+    assert.equal(fs.existsSync(ws), false, 'nothing installed into the workspace');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/* A misspelt path beside a good one was left out in silence: its tests were
+ * not run and the job was green on the other folder's. */
+test('the CI runner refuses a path that is not there, beside one that is', () => {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'ci-unit.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5 gone-'));
+  try {
+    const ws = path.join(dir, 'ws');
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'zcl_plain.clas.abap'), 'CLASS zcl_plain DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_plain IMPLEMENTATION.\nENDCLASS.\n');
+    // the run must end at the path: a backend that cannot be installed would answer 2 as well
+    const res = spawnSync(process.execPath, [script, 'src', 'srv'], {
+      encoding: 'utf8', cwd: dir, env: { ...process.env, A2UI5_MCP_WORKSPACE: ws, A2UI5_MCP_BACKEND: 'npm', A2UI5_MCP_RUNTIME_VERSION: 'not-a-version' },
+    });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /no such path: srv /);
     assert.equal(fs.existsSync(ws), false, 'nothing installed into the workspace');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

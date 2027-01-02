@@ -13,9 +13,10 @@ import path from 'node:path';
 import { SourceMap } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  parseUnitOutput, runUnitTests, keepGoingRunner, filteredRunner, methodSelector, statementStart, abapPosition,
+  parseUnitOutput, runUnitTests, timedOutIn, keepGoingRunner, filteredRunner, methodSelector, statementStart, abapPosition,
   RUNNER_LOOP, METHOD_LOOP, FAILED_MARK, FAILED_END,
 } from '../lib/runtime.mjs';
+import { failureText } from '../lib/unit.mjs';
 import { fitUnitResult } from '../lib/budget.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -186,10 +187,59 @@ test('parseUnitOutput: a class_teardown that throws after its tests ran; an end 
   assert.match(res.failures[1].error, /killed mid-report/);
 });
 
+test('timedOutIn names the test a killed run was in', () => {
+  const failed = (method) => [`${FAILED_MARK}["ZCL_A","ltcl_a","${method}"]`, 'Error: x', FAILED_END];
+  const out = ['ZCL_A: running ltcl_a->one', 'ZCL_A: running ltcl_a->two', ...failed('two'), 'ZCL_A: running ltcl_a->off, skipped due to configuration', 'ZCL_A: running ltcl_a->forever'];
+  assert.equal(timedOutIn(`${out.join('\n')}\n`, { keepGoing: true }),
+    'The last test that started is ZCL_A ltcl_a->forever - look for an endless loop in it, or in the setup of the test after it; 2 test(s) ran before it, failed: ZCL_A ltcl_a->two');
+  assert.match(timedOutIn(out.slice(0, 5).join('\n'), { keepGoing: true }), /->two, which failed - its teardown, or the setup of the test after it, did not end; 1 test\(s\)/);
+  assert.equal(timedOutIn('booting\n', { keepGoing: true }), '', 'no test started: nothing to name');
+});
+
 test('parseUnitOutput: the wrapped runner\'s crash is nobody\'s test; the generated runner\'s still is', () => {
   const out = 'ZCL_A: running ltcl_a->first\nError: out of memory';
   assert.equal(parseUnitOutput(out, 1, { keepGoing: true }).failed, null, 'outside the wraps: the run\'s error, not the last test');
   assert.equal(parseUnitOutput(out, 1).failed.method, 'first', 'the generated runner stopped at the test that was running');
+});
+
+/* What console.log prints of a thrown ABAP object (node-runtime 1.152.0),
+ * with `frames` stack lines and the object's own fields at its end. */
+const thrown = (cls, frames, fields, previous = 'undefined') => [
+  `<ref *1> ${cls} [Error]`,
+  ...Array.from({ length: frames }, (_, i) => `    at async #h${i} (file:///home/runner/.abap2ui5-mcp/runtime/1.152.0/apps-unit-2101-AbCdEf/project/zcl_calc.clas.testclasses.mjs:${i + 1}:5)${i === frames - 1 ? ' {' : ''}`),
+  '  me: ABAPObject {', '    value: [Circular *1],', '    qualifiedName: undefined,', '    RTTIName: undefined', '  },',
+  '  INTERNAL_ID: 212,', '  FRIENDS_ACCESS_INSTANCE: <ref *2> { SUPER: [Circular *2] },',
+  '  previous: ABAPObject {', `    value: ${previous},`, "    qualifiedName: 'CX_ROOT',", "    RTTIName: '\\\\CLASS=CX_ROOT'", '  },',
+  '  textid: Character {', `    value: '${' '.repeat(32)}',`, '    constant: false,', '    numeric: undefined,', '    length: 32,', '    extra: undefined', '  },',
+  '  kernel_errid: Character {', `    value: '${' '.repeat(30)}',`, '    constant: false,', '    numeric: undefined,', '    length: 30,',
+  "    extra: { qualifiedName: 'CHAR30', ddicName: 'CHAR30', description: '' }", '  },',
+  '  get_longtext: [AsyncFunction: if_message$get_longtext],', '  get_text: [AsyncFunction: if_message$get_text],',
+  ...fields, '}',
+].join('\n');
+const str = (name, value) => `  ${name}: String { value: ${value}, qualifiedName: 'STRING', enumValues: undefined },`;
+
+test('a failed assertion says what it compared, however deep its stack', () => {
+  const raw = thrown('kernel_cx_assert', 8, [str('actual', "'3'"), str('expected', "'4'"), str('msg', "'the sum'")]);
+  assert.ok(raw.indexOf("'the sum'") > 2000, 'the message is past the cut');
+  const error = parseUnitOutput(['ZCL_CALC: running ltcl->bad', ...block(['ZCL_CALC', 'ltcl', 'bad'], raw)].join('\n'), 1, { keepGoing: true }).failed.error;
+  assert.equal(error.split('\n')[0], "kernel_cx_assert: the sum - expected '4', actual '3'");
+  assert.match(error, /at async #h0 /);
+  assert.match(error, /at async #h7 \([^{]*\)$/);
+  // the assertion's own message names the values already; one split over lines is one
+  assert.match(failureText(thrown('kernel_cx_assert', 1, [str('actual', "'3'"), str('expected', "'4'"),
+    '  msg: String {', "    value: 'Expected 4,\\n' +", "      'got 3',", "    qualifiedName: 'STRING'", '  }'])), /^kernel_cx_assert: Expected 4,\\ngot 3\n/);
+  // assert_true and the like leave both values empty
+  assert.match(failureText(thrown('kernel_cx_assert', 1, [str('actual', "''"), str('expected', "''"), str('msg', '"it\'s off"')])), /^kernel_cx_assert: it's off\n/);
+});
+
+test('an exception keeps its own attributes and the exception before it; another shape stays as it is', () => {
+  const own = failureText(thrown('zcx_order', 2, [str('mv_order', "'4711'")], 'cx_sy_zerodivide [Error]'));
+  assert.match(own, /^zcx_order\n {4}at async #h0 /);
+  assert.match(own, /mv_order: String \{ value: '4711'/);
+  assert.match(own, /value: cx_sy_zerodivide \[Error\]/);
+  assert.doesNotMatch(own, /INTERNAL_ID|kernel_errid|get_longtext/);
+  assert.doesNotMatch(failureText(thrown('zcx_order', 2, [])), /previous/);
+  for (const e of ['Error: boom\n    at f (x.mjs:1:2)', 'cx_root [Error]', '']) assert.equal(failureText(e), e);
 });
 
 test('parseUnitOutput asks locate for the topmost frame of the failing object\'s test include', () => {
@@ -303,6 +353,45 @@ test('runUnitTests: a failure followed by a pass, and each failure on its ABAP l
   assert.match(res.failed.error, /Expected 3, got 2/);
   assert.equal(res.ran, 3);
   assert.deepEqual(fs.readdirSync(apps).filter((f) => f.startsWith('index-mcp-')), [], 'the wrapped runner is removed again');
+});
+
+test('runUnitTests: an ABAP exception is its class, its text and the stack - not the object, with the message cut off its end', { skip: process.platform === 'win32' && 'POSIX paths in the fake build' }, async (t) => {
+  /* the exceptions of the transpiled runtime, as far as the report reads them */
+  const cx = `const abap = (v) => ({ get: () => v });
+class cx_root extends Error {
+  constructor(text, previous) { super(); this.said = text; this.textid = abap(' '.repeat(32)); this.previous = abap(previous); }
+  async get_text() { return abap(this.said); }
+}
+class cx_sy_zerodivide extends cx_root {}
+class lcx_own extends cx_root { EXTRA_CX = { INTERNAL_FILENAME: 'zcl_a.clas.abap', INTERNAL_LINE: 12 }; mv_order = abap('4711'); ms_item = abap({}); }
+class lcx_mute extends cx_root { async get_text() { throw new Error('no text'); } }
+class kernel_cx_assert extends cx_root {
+  constructor(msg, actual, expected) { super('An exception was raised.'); this.actual = abap(actual); this.expected = abap(expected); this.msg = abap(msg); }
+}
+`;
+  const xml = '<View>'.repeat(200);
+  const apps = fakeBuild(t, {
+    'zcl_a.clas.testclasses.mjs': cx + testModule('ltcl_a', { methods: {
+      plain: "throw new kernel_cx_assert(\"Expected '2', got '1'\", '1', '2');",
+      msg: "throw new kernel_cx_assert('12 rows', '1', '2');",
+      fail: "throw new kernel_cx_assert('the message', '', '');",
+      long: `throw new kernel_cx_assert('the view', '${xml}<A/>${xml}', '${xml}<B/>${xml}');`,
+      dump: "throw new lcx_own('not saved', new cx_sy_zerodivide('Division by zero.'));",
+      mute: "throw new lcx_mute('x');",
+      js: "throw new TypeError('no such thing');",
+    } }),
+    'index.mjs': generatedRunner(push('ZCL_A', 'ltcl_a', ['plain', 'msg', 'fail', 'long', 'dump', 'mute', 'js'])),
+  });
+  const res = await runUnitTests({ className: 'zcl_a', appsDir: apps });
+  const error = Object.fromEntries(res.failures.map((f) => [f.method, f.error]));
+  assert.match(error.plain, /^kernel_cx_assert: Expected '2', got '1'\n\s+at /);
+  assert.match(error.msg, /^kernel_cx_assert: 12 rows \(expected '2', got '1'\)\n/, 'a message of its own does not hide the values');
+  assert.match(error.fail, /^kernel_cx_assert: the message\n/);
+  assert.match(error.long, /^kernel_cx_assert: the view \(expected '\.\.\..*<B\/>.*, got '\.\.\..*<A\/>.*; the same up to character 1201\)\n\s+at /, 'long values from where they differ');
+  assert.match(error.dump, /^lcx_own: not saved \[mv_order = '4711'\] \(raised at zcl_a\.clas\.abap:12\)\n {2}previous: cx_sy_zerodivide: Division by zero\.\n\s+at /);
+  assert.match(error.mute, /lcx_mute/, 'an exception without a text is printed as it is');
+  assert.match(error.js, /^TypeError: no such thing\n\s+at /);
+  for (const m of ['plain', 'msg', 'fail', 'long', 'dump']) assert.doesNotMatch(error[m], /textid|INTERNAL_LINE/);
 });
 
 test('runUnitTests: teardown runs after a failing test', { skip: process.platform === 'win32' && 'POSIX paths in the fake build' }, async (t) => {

@@ -255,6 +255,39 @@ test('a port somebody else holds fails the host, never "Listening on"', async ()
   }
 });
 
+/* The apps boot together, so one class constructor that raises fails every
+ * start - and the answer was the last 500 characters of a stack trace: no
+ * exception (an ABAP exception is an Error without a message), no reason. */
+test('a class constructor that raises at the boot: the start names the exception and the class', async () => {
+  fs.rmSync(workspace, { recursive: true, force: true });
+  const dir = fakeRelease(workspace);
+  deployApp({ className: 'zcl_hosted', source: APP('zcl_hosted') });
+  assert.equal((await buildBackend({ mode: 'auto' })).ok, true);
+  fs.writeFileSync(path.join(dir, 'apps', 'zcl_hosted.clas.mjs'), [
+    'class cx_sy_zerodivide extends Error { async get_text() { return { get: () => "Division by zero." }; } }',
+    'class zcl_hosted { static async class_constructor() { throw new cx_sy_zerodivide(); } }',
+    'const deep = async (n) => (n ? deep(n - 1) : zcl_hosted.class_constructor());',
+    'await deep(20);',
+    'export { zcl_hosted };',
+    '',
+  ].join('\n'));
+  try {
+    await assert.rejects(startBackend(), /before listening:\nabap2ui5 npm host: CX_SY_ZERODIVIDE \(Division by zero\.\) was raised in zcl_hosted=>class_constructor while the apps were loaded - .*remove_app/);
+  } finally {
+    await stopBackend();
+  }
+});
+
+test('a failed start reports both ends of what it printed: the reason is the first line, not the last', async () => {
+  const { startOutput } = await import('../lib/backend-process.mjs');
+  const trace = Array.from({ length: 60 }, (_, i) => `    at frame${i} (somewhere.js:${i}:1)`).join('\n');
+  const shown = startOutput(`Error: Cannot find module 'body-parser'\n${trace}\nlast words\n`);
+  assert.match(shown, /^Error: Cannot find module 'body-parser'\n/);
+  assert.match(shown, /\n\[\.\.\.\]\n[\s\S]*last words$/);
+  assert.ok(shown.length < 1300, String(shown.length));
+  assert.equal(startOutput('short\n'), 'short');
+});
+
 test('startBackend on the npm backend: a port in use is the reason the start failed', async () => {
   fs.rmSync(workspace, { recursive: true, force: true });
   fakeRelease(workspace, { compress: true });

@@ -11,6 +11,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { locate, performAction, settle, trackRequests, watchUi5, ui5LoadReport, bootOrUi5Failure } from '../lib/runtime.mjs';
+import { actionError, createErrorLog, noteOverlay } from '../lib/browser.mjs';
+import { checkA11y } from '../lib/a11y.mjs';
 import { parseActions } from '../lib/interact.mjs';
 
 const PAGE = `<!doctype html><html><body>
@@ -97,6 +99,12 @@ test('the four actions drive a page the way a UI5 view expects', async (t) => {
     // Playwright's message - what interact_app records per action
     const [missing] = parseActions([{ action: 'click', text: 'No such button' }]);
     await assert.rejects(performAction(page, missing, 300), /Timeout|waiting for/);
+    // what the report says of an element that is there is read from
+    // Playwright's call log - its wording, checked on the real thing
+    await page.evaluate(() => { document.getElementById('plain').disabled = true; });
+    const [off, far] = parseActions([{ action: 'click', id: 'plain' }, { action: 'drag', id: 'save', to_id: 'nowhere' }]);
+    assert.match(await performAction(page, off, 500).catch((e) => actionError(off, e, 500)), /^the element with the id 'plain' is in the page .*: it is not enabled/);
+    assert.match(await performAction(page, far, 500).catch((e) => actionError(far, e, 500)), /^no element with the id 'nowhere'/);
     // a fill too: its look for the editable element waited Playwright's 30 s
     // default before the fill's own timeout began
     const [fillMissing] = parseActions([{ action: 'fill', id: 'no-such-field', value: 'x' }]);
@@ -291,4 +299,98 @@ test('ui5LoadReport: nothing failed is nothing to say; a booted app is a note, o
   assert.match(offline.error, /A2UI5_MCP_OFFLINE is set/);
   // UI5 there and the app still not booted: the app's own failure, not UI5's
   assert.equal(ui5LoadReport({ booted: false, sapLoaded: true, failed: theme }).error, null);
+});
+
+/* An event that dumps opens the framework's error overlay. interact_app said
+ * "backend HTTP 500 for /", and a later call on the kept session read values
+ * out of the dead page and was ok. */
+test('the error overlay an action opened is reported with the exception\'s text, once per call', async (t) => {
+  const browser = await browserOrNull();
+  if (!browser) {
+    t.skip('no Chromium for Playwright on this machine');
+    return;
+  }
+  const page = await browser.newPage();
+  try {
+    // the overlay's markup as core/ErrorView.js of the framework renders it
+    await page.setContent(`<button id="boom" onclick="document.getElementById('dlg').style.display='block'">Boom</button>
+<div id="dlg" class="sapMDialog z2ui5ErrorDialog" style="display:none"><h1 id="dlg-title">Application Error</h1>
+<div class="z2ui5ErrorMessage">Request failed in app ZCL_X, event BOOM</div><div class="z2ui5ErrorMessage">Division by zero.</div><button>Restart</button></div>`);
+    const app = { page, errors: createErrorLog(), overlay: null };
+    assert.equal(await noteOverlay(app), false);
+    assert.equal(app.errors.length, 0);
+    await page.click('#boom');
+    assert.equal(await noteOverlay(app), true);
+    assert.equal(await noteOverlay(app), true);
+    const said = ['the app stopped - the frontend shows its error dialog "Application Error": Request failed in app ZCL_X, event BOOM - Division by zero.'];
+    assert.deepEqual(app.errors.list(), said, 'said once, not per look');
+    // the next call of a kept session starts with an empty log
+    Object.assign(app, { errors: createErrorLog(), overlay: null });
+    await noteOverlay(app);
+    assert.deepEqual(app.errors.list(), said);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+});
+
+/* The a11y probe reads the control tree and the Tab walk the page: a control
+ * tree of a few fakes over real elements shows both without UI5. Each part
+ * below was a finding on an app that had nothing wrong. */
+const A11Y_PAGE = `<!doctype html><html><body>
+<div data-sap-ui="cal" id="cal"><button>1</button><button>2</button><button>3</button><button>4</button><button>5</button></div>
+<div data-sap-ui="step" id="step"><input data-sap-ui="step-input" id="step-input"></div>
+<input data-sap-ui="bare" id="bare">
+<div data-sap-ui="grp" id="grp"><div data-sap-ui="r1" id="r1" tabindex="0">a</div><div data-sap-ui="r2" id="r2" tabindex="-1">b</div></div>
+<button data-sap-ui="dead" id="dead" tabindex="-1">Dead</button>
+<button data-sap-ui="after" id="after">After</button>
+<div data-sap-ui="dlg" id="dlg" style="display:none;z-index:10"><button data-sap-ui="in" id="in">In</button></div>
+<script>
+  const all = {};
+  const control = (id, types, parent, aggregation, more) => {
+    all[id] = Object.assign({
+      isA: (n) => n === 'sap.ui.core.Element' || types.includes(n),
+      getId: () => id, getDomRef: () => document.getElementById(id), getParent: () => all[parent], sParentAggregationName: aggregation,
+      getMetadata: () => ({ getName: () => types[0], getAggregation: (n) => (n && n[0] !== '_' ? {} : undefined) }),
+      getTooltip_AsString: () => null, getText: () => 'x', getIcon: () => '',
+    }, more);
+  };
+  const labelled = { getAriaLabelledBy: () => ['l'] };
+  control('cal', ['sap.ui.unified.Calendar']);
+  control('step', ['sap.m.StepInput'], undefined, undefined, labelled);
+  control('step-input', ['sap.m.InputBase'], 'step', '_input');
+  control('bare', ['sap.m.InputBase']);
+  control('grp', ['sap.m.RadioButtonGroup']);
+  control('r1', ['sap.m.RadioButton'], 'grp', 'buttons');
+  control('r2', ['sap.m.RadioButton'], 'grp', 'buttons');
+  control('dead', ['sap.m.Button']);
+  control('after', ['sap.m.Button']);
+  control('dlg', ['sap.m.Dialog'], undefined, undefined, { isOpen: () => document.getElementById('dlg').style.display !== 'none' });
+  control('in', ['sap.m.Button'], 'dlg', 'content');
+  window.sap = { ui: { version: 'fake', require: (m) => (m === 'sap/ui/core/Element' ? { registry: { all: () => all } } : null) } };
+</script></body></html>`;
+
+test('a11y: no finding for a control past a many-stop one, an inner control, a radio of a group or the page behind a dialog', async (t) => {
+  const browser = await browserOrNull();
+  if (!browser) {
+    t.skip('no Chromium for Playwright on this machine');
+    return;
+  }
+  const page = await browser.newPage();
+  const found = (r) => r.findings.map((f) => `${f.rule} ${f.id}`);
+  try {
+    await page.setContent(A11Y_PAGE);
+    const r = await checkA11y(page);
+    assert.deepEqual(found(r), ['label bare', 'keyboard dead'], 'what is wrong is still found');
+    assert.equal(r.keyboardUnchecked, undefined);
+    // a walk that ends at its limit does not know about the rest
+    const cut = await checkA11y(page, { maxTabs: 3 });
+    assert.deepEqual(found(cut), ['label bare']);
+    assert.match(cut.keyboardUnchecked, /^the Tab walk ended after 3 stops - \d control\(s\)/);
+    await page.evaluate(() => { document.getElementById('dlg').style.display = 'block'; });
+    const open = await checkA11y(page);
+    assert.deepEqual(found(open), ['label bare'], 'the page behind the dialog is out of reach on purpose');
+    assert.match(open.dialogOpen, /^dlg is open/);
+  } finally {
+    await browser.close().catch(() => {});
+  }
 });

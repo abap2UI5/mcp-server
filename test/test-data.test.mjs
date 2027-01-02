@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  parseTable, parseDataElement, fieldType, generateRows, writeTestData, columnsOf, insertStatements,
+  parseTable, parseDataElement, fieldType, generateRows, writeTestData, columnsOf, clientColumn, insertStatements,
   sandboxRows, seedSource, MANDT_PLACEHOLDER, SANDBOX_ROWS, plausibleValue, seeded,
 } from '../lib/test-data.mjs';
 import { folderObjects } from '../lib/deploy.mjs';
@@ -58,6 +58,30 @@ test('plausibleValue: by type and by name, within the field\'s length', () => {
   assert.ok(v('CITY', { datatype: 'CHAR', leng: 4 }).length <= 4);
   assert.match(v('ACTIVE', { datatype: 'CHAR', leng: 1 }), /^(X|)$/);
   assert.equal(plausibleValue({ name: 'ID', key: true }, { datatype: 'NUMC', leng: 6 }, 4, rnd), '000005');
+});
+
+test('plausibleValue: no value its field cannot hold - a decimal too long dumps every SELECT on the table', () => {
+  const rnd = seeded('fits');
+  const all = (name, type, extra = {}) => Array.from({ length: 300 }, (_, i) => plausibleValue({ name, key: false, rollname: '', ...extra }, { decimals: 0, ...type }, i, rnd));
+  assert.ok(all('RATING', { datatype: 'DEC', leng: 2, decimals: 1 }).every((v) => v >= 0 && v < 10), 'DEC 2,1 is at most 9.9');
+  assert.ok(all('PRICE', { datatype: 'CURR', leng: 5, decimals: 2 }).every((v) => v < 1000));
+  assert.ok(all('SHARE', { datatype: 'DEC', leng: 3, decimals: 3 }).every((v) => v < 1));
+  assert.ok(all('RATIO', { datatype: 'FLTP', leng: 16, decimals: 16 }).some((v) => v > 1), 'a float\'s decimals are no digits taken away');
+  assert.ok(all('LEVEL', { datatype: 'INT1', leng: 3 }).every((v) => v <= 255));
+  assert.ok(all('CONTENT', { datatype: 'RSTR', leng: 0 }).every((v) => /^[0-9A-F]{32}$/.test(v)), 'a byte string is hexadecimal');
+  assert.ok(all('POS', { datatype: 'NUMC', leng: 1 }, { key: true }).every((v) => v.length === 1));
+  assert.match(String(all('LAST_RUN', { datatype: 'DEC', leng: 15 }, { rollname: 'TIMESTAMP' })[0]), /^20(25|26)\d{10}$/);
+  assert.equal(fieldType({ rollname: 'XSTRING' }).datatype, 'RSTR');
+});
+
+test('generateRows: a short character key keeps its number, so a table keyed by BUKRS has more than one row', () => {
+  for (const [leng, first] of [[4, '0001'], [6, 'BU0001'], [10, 'BUK0001'], [3, '001']]) {
+    const t = parseTable(tabl('zkeys', [field('BUKRS', `<KEYFLAG>X</KEYFLAG><DATATYPE>CHAR</DATATYPE><LENG>${leng}</LENG>`)]));
+    const { rows, notes } = generateRows(t, { count: 12 });
+    assert.equal(rows.length, 12, `CHAR${leng}`);
+    assert.equal(rows[0].BUKRS, first);
+    assert.deepEqual(notes, []);
+  }
 });
 
 test('generateRows: as many rows as asked, unique keys, the same on every call, guessed types named', () => {
@@ -119,6 +143,30 @@ test('columnsOf / insertStatements: the columns of the CREATE TABLE, the client 
   assert.throws(() => insertStatements('zmcp_note', CREATE, [{ ID: 'N1' }, { NOPE: 1 }]), /zmcp_note\.tabu\.json, row 2: ZMCP_NOTE has no field NOPE/);
   assert.throws(() => insertStatements('zmcp_note', CREATE, { ID: 1 }), /not a JSON array/);
   assert.throws(() => insertStatements('zmcp_note', CREATE, [[1]]), /row 1: not an object/);
+});
+
+test('insertStatements: a value that does not fit its field is an error naming row and field', () => {
+  const create = "CREATE TABLE 'zt' ('client' NCHAR(3) COLLATE RTRIM, 'd' NCHAR(8), 'p' DECIMAL(3,2), 'n' INT, 'txt' TEXT COLLATE RTRIM, PRIMARY KEY('client','d'))";
+  const one = (row) => insertStatements('zt', create, [{ D: '20260102' }, row], { client: 'client' });
+  assert.throws(() => one({ D: '2026-01-02' }), /zt\.tabu\.json, row 2: D takes 8 character\(s\), not the 10 of "2026-01-02"/);
+  assert.throws(() => one({ P: 39.1 }), /row 2: P takes 1 digit\(s\) before the decimal point, not 39\.1/);
+  assert.throws(() => one({ N: 'many' }), /row 2: N takes a number, not "many"/);
+  assert.throws(() => one({ TXT: { a: 1 } }), /row 2: TXT takes one value, not an object/);
+  assert.deepEqual(one({ D: '20260103  ', P: '-9.99', N: '', TXT: 'x'.repeat(50) }).length, 2, 'what fits goes in');
+  assert.equal(one({ D: null, P: null, N: 7 })[0], `INSERT INTO 'zt' ('d', 'client') VALUES ('20260102', '${MANDT_PLACEHOLDER}')`, 'the client under its own name');
+});
+
+test('the client column is the first field of its type, whatever its name', () => {
+  assert.equal(clientColumn(tabl('zt', [field('CLIENT', '<KEYFLAG>X</KEYFLAG><ROLLNAME>MANDT</ROLLNAME>'), field('ID', '<DATATYPE>CHAR</DATATYPE><LENG>4</LENG>')])), 'client');
+  assert.equal(clientColumn(tabl('zt', [field('RCLNT', '<KEYFLAG>X</KEYFLAG><DATATYPE>CLNT</DATATYPE><LENG>3</LENG>')])), 'rclnt');
+  assert.equal(clientColumn(tabl('zt', [field('ID', '<DATATYPE>CHAR</DATATYPE><LENG>4</LENG>')])), null);
+  assert.equal(clientColumn('no xml'), null);
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'zt.tabl.xml'), tabl('zt', [field('CLIENT', '<KEYFLAG>X</KEYFLAG><ROLLNAME>MANDT</ROLLNAME>'), field('ID', '<DATATYPE>CHAR</DATATYPE><LENG>4</LENG>')]));
+  fs.writeFileSync(path.join(dir, 'zt.tabl.rows.json'), '[{"ID":"A"}]');
+  assert.deepEqual(seedStatements(dir, ['zt'], ["CREATE TABLE 'zt' ('client' NCHAR(3), 'id' NCHAR(4), PRIMARY KEY('client','id'))"]),
+    [`INSERT INTO 'zt' ('id', 'client') VALUES ('A', '${MANDT_PLACEHOLDER}')`]);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('folderObjects: <table>.tabu.json is a file of the table, as <table>.tabl.rows.json - and nothing without its table', () => {

@@ -39,9 +39,9 @@ startCommand:
       ABAP_CLOUD_GUI_HOME:
         type: string
         description: "abap2UI5-addons/abap-cloud-gui checkout (with npm ci done) whose report2UI5 converter migrate_report runs. Default: ../abap-cloud-gui; no mirror."
-      POPUPS_HOME:
+      UI_KIT_HOME:
         type: string
-        description: "abap2UI5-addons/popups checkout whose popups migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/popups of the abap-cloud-gui checkout, ../popups beside it, then its build/popups."
+        description: "abap2UI5-addons/ui-toolkit checkout whose utilities, popups and stores migrate_report with deploy: true writes into the dev sandbox beside the converted class. Default: .deps/ui-kit of the abap-cloud-gui checkout, then ../ui-toolkit beside it, else fetched at the commit the addon pins."
       OPENUI5_SRC:
         type: string
         description: "OpenUI5 source checkout scope_of reads the JSDoc from (via samples-controls). Default: ../fork-openui5 next to samples-controls."
@@ -64,12 +64,18 @@ startCommand:
       A2UI5_MCP_UI:
         type: string
         description: "Whether app_start/app_describe/app_act declare their MCP Apps screen (ui://abap2ui5/app-screen): auto (default - when the client advertises the io.modelcontextprotocol/ui extension), on, off."
+      A2UI5_MCP_REMOTE_REF:
+        type: string
+        description: "Pins the read-only GitHub mirror per repository instead of reading the tip of main: <repository>=<ref>, comma-separated (abap2UI5=1.152.0,docs=4f2a9c1) - a tag, branch or commit. For a setup that needs the same answers next month. Unset (default): main. setup_status shows the pins and what in the variable named nothing."
+      A2UI5_MCP_TOOLS:
+        type: string
+        description: "Narrows the tool list to the groups a setup uses, to save the tokens every turn pays for it: a comma-separated list of groups (knowledge, project, deploy, view, backend, run, app, verify) and/or tool names. Unset (default): every tool. setup_status and tool_help are always listed; setup_status says what is switched off."
       A2UI5_MCP_APP_FORMAT:
         type: string
         description: "The default answer format of the app tools: snapshot (default) or adaptive-card (the snapshot plus an Adaptive Card 1.5 as an embedded resource, for card-rendering hosts)."
       A2UI5_MCP_OFFLINE:
         type: string
-        description: "Set to 1 for no network: no UI5 CDN fallback, no GitHub mirror, no registry lookup."
+        description: "Set to 1 for no network: no UI5 CDN fallback, no GitHub mirror, no registry lookup, no fetch of ui-toolkit."
       A2UI5_MCP_REMOTE:
         type: string
         description: "Set to 0 to switch off the read-only GitHub mirror used when no checkout is found."

@@ -9,15 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   hydrate, fetchRemoteFile, safeRelPath, isRemoteCheckout, readMarker, remoteRoot, remoteEnabled,
-  mirrorFresh, remoteStatus, lastHydrate, resetRemote, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES,
-} from '../lib/remote.mjs';
+  mirrorFresh, remoteStatus, lastHydrate, resetRemote, remoteRefs, REMOTE_REF_ENV, FAILURE_BACKOFF_MS, failureBackoffMs, REMOTE_FILES, REMOTE_OPTIONAL, REMOTE_TOOLS, resourceRepos, MARKER, TEXT_MAX_BYTES, mirrorUsable } from '../lib/remote.mjs';
 import { resolveKey, REPO_DIRS } from '../lib/repos.mjs';
 import { privateDirProblem } from '../lib/private-dir.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
 import { RESOURCE_URIS } from '../lib/resources.mjs';
 
 const ENV_VARS = ['A2UI5_HOME', 'AI_VIEW_CHECK_HOME', 'SAMPLES_CONTROLS_HOME', 'AI_DEMOKIT_HOME', 'SAMPLES_HOME', 'SAMPLES_STACK_HOME',
-  'APP_TEMPLATE_HOME', 'DOCS_HOME', 'ADDONS_HOME', 'A2UI5_MCP_REMOTE', 'A2UI5_MCP_OFFLINE', 'A2UI5_MCP_REMOTE_TTL_MS'];
+  'APP_TEMPLATE_HOME', 'DOCS_HOME', 'ADDONS_HOME', 'A2UI5_MCP_REMOTE', 'A2UI5_MCP_OFFLINE', 'A2UI5_MCP_REMOTE_TTL_MS', 'A2UI5_MCP_REMOTE_REF'];
 
 /* Every test runs with the mirror in its own temp dir and no repo env var
  * set, and puts the environment back afterwards. */
@@ -329,6 +328,35 @@ test('a refresh takes out the files the repository no longer lists, and keeps th
  * view builds - an improvement, never a precondition: a mirror carries it
  * when the repository has it, goes without when it does not, and a refresh
  * that no longer finds it takes the old copy away. */
+/* Another server of the same user reads the mirror while this one refreshes
+ * it: fs.writeFileSync truncates first, and the reader got an empty guide.
+ * Pinned by where each write goes: never to the file itself. */
+test('a refresh never writes a file in place another server may be reading', withEnv(async (t) => {
+  const files = (v) => Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `${v} of ${rel}`]));
+  const leftovers = (root) => fs.readdirSync(root, { recursive: true }).filter((f) => String(f).endsWith('.tmp'));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files('old')) });
+  const visible = [...REMOTE_FILES.corpus, MARKER].map((rel) => path.join(root, rel));
+  const written = [];
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (at, ...rest) => {
+    written.push(String(at));
+    return write(at, ...rest);
+  });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files('new')), force: true })).fetched);
+  t.mock.restoreAll();
+  assert.equal(written.length, visible.length);
+  assert.deepEqual(written.filter((at) => visible.includes(at)), [], 'written in place');
+  for (const rel of REMOTE_FILES.corpus) assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), `new of ${rel}`);
+  assert.deepEqual(leftovers(root), [], 'a temporary file stayed');
+
+  // a rename that is refused (Windows, a file held open) still refreshes the mirror
+  t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files('third')), force: true })).fetched);
+  t.mock.restoreAll();
+  for (const rel of REMOTE_FILES.corpus) assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), `third of ${rel}`);
+  assert.deepEqual(leftovers(root), []);
+}));
+
 test('an optional mirror file is carried when it is there and never costs the mirror', withEnv(async () => {
   assert.deepEqual(REMOTE_OPTIONAL.corpus, ['catalogue-derived.json']);
   assert.deepEqual(REMOTE_OPTIONAL.samples, ['catalogue-derived.json']);
@@ -562,8 +590,9 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
   );
   assert.equal(declared.pulled(), 0);
 
-  // under the cap: read whole and decoded as text() decodes, a character
-  // split across two chunks included
+  // under the cap: read whole and written as a checkout has it - the byte
+  // order mark abapGit's sidecars start with (abaplint's xml_bom) and a
+  // character split across two chunks included
   const bytes = Buffer.from('\ufeffCLASS zcl_ok \u00e4\u00f6\u00fc.', 'utf8');
   const split = new ReadableStream({
     start(c) {
@@ -573,9 +602,149 @@ test('a GitHub answer over the text cap is cut at the cap and reported, one unde
     },
   });
   const at = await fetchRemoteFile('samples', 'src/zcl_ok.clas.abap', { fetchImpl: async () => new Response(split) });
-  assert.equal(fs.readFileSync(at, 'utf8'), await new Response(bytes).text());
+  assert.deepEqual(fs.readFileSync(at), bytes);
   // an answer just under the cap is still the file
   const near = bigBody(TEXT_MAX_BYTES - 10);
   const nearAt = await fetchRemoteFile('samples', 'src/zcl_near.clas.abap', { fetchImpl: async () => new Response(near.stream) });
   assert.equal(fs.statSync(nearAt).size, TEXT_MAX_BYTES - 10);
+}));
+
+/* HTTP 200 with a page in GitHub's place: a captive portal, a proxy's block page. */
+test('a mirror without a file the server mirrors is not fresh, whatever its marker says', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `text of ${rel}`]));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files) });
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch({}) })).fromCache, 'whole and fresh');
+  fs.rmSync(path.join(root, REMOTE_FILES.corpus[0]));
+  assert.equal((await hydrate('corpus', { fetchImpl: fakeFetch(files) })).fetched, true);
+  assert.ok(fs.existsSync(path.join(root, REMOTE_FILES.corpus[0])));
+}));
+
+test('a sign-in page in place of a file is a failed download, not the file', withEnv(async () => {
+  const page = '\n<!DOCTYPE html>\n<html><head><title>Sign in to the network</title></head></html>';
+  const portal = async () => ({ ok: true, status: 200, text: async () => page });
+  const res = await hydrate('corpus', { fetchImpl: portal });
+  assert.equal(res.root, null, 'the page was mirrored');
+  assert.match(res.error, /CAPABILITIES\.md is an HTML page, not the file/);
+  await assert.rejects(fetchRemoteFile('samples', 'src/x.clas.abap', { fetchImpl: portal }), /is an HTML page/);
+  assert.equal(fs.existsSync(path.join(remoteRoot('samples'), 'src/x.clas.abap')), false);
+
+  // a copy that is there survives the page; a document that only CONTAINS markup is read
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, '# Map\n\n<html> is a tag']));
+  const good = await hydrate('corpus', { fetchImpl: fakeFetch(files), force: true });
+  assert.ok(good.fetched, JSON.stringify(good));
+  const stale = await hydrate('corpus', { fetchImpl: portal, force: true });
+  assert.ok(stale.stale);
+  assert.match(fs.readFileSync(path.join(stale.root, 'CAPABILITIES.md'), 'utf8'), /^# Map/);
+}));
+
+/* Node's fetch rejects with "fetch failed" and the reason in `cause`. */
+test('a download that got no answer says why, and which switch of Node helps', withEnv(async () => {
+  const failing = (message, cause) => async () => { throw Object.assign(new TypeError(message), cause ? { cause } : {}); };
+  const reason = async (fetchImpl, opts) => (await hydrate('corpus', { fetchImpl, force: true, ...opts })).error;
+  const dns = await reason(failing('fetch failed', Object.assign(new Error('getaddrinfo ENOTFOUND raw.githubusercontent.com'), { code: 'ENOTFOUND' })));
+  assert.match(dns, /^fetch failed for https:\/\/raw\.githubusercontent\.com\/\S+ \(getaddrinfo ENOTFOUND raw\.githubusercontent\.com\) - behind a proxy\? .*NODE_USE_ENV_PROXY=1/);
+  const ca = await reason(failing('fetch failed', Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' })));
+  assert.match(ca, /SELF_SIGNED_CERT_IN_CHAIN: self-signed certificate in certificate chain\).*NODE_EXTRA_CA_CERTS/);
+  // both addresses of a name refused: an AggregateError without a message
+  assert.match(await reason(failing('fetch failed', Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }))), /\(ECONNREFUSED\) - behind a proxy/);
+  // cut off in the body: the reason, and no advice that does not fit
+  const cut = await reason(async () => ({ ok: true, status: 200, text: failing('terminated', Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' })) }));
+  assert.match(cut, /^terminated for \S+ \(UND_ERR_SOCKET: other side closed\)$/);
+  // a network that swallows the request: the signal's own timeout
+  const swallowed = (url, { signal }) => new Promise((resolve, reject) => {
+    const alive = setInterval(() => {}, 1000); // the timeout signal alone does not keep the process up
+    signal.addEventListener('abort', () => { clearInterval(alive); reject(signal.reason); });
+  });
+  assert.match(await reason(swallowed, { timeoutMs: 20 }), /^no answer for \S+ within 0\.02 s - behind a proxy\?/);
+}));
+
+/* A2UI5_MCP_REMOTE_REF: the mirror pinned per repository. */
+test('remoteRefs reads <repository>=<ref> pairs and reports what names nothing', () => {
+  assert.deepEqual(remoteRefs({}), { refs: {}, problems: [] });
+  const ok = remoteRefs({ [REMOTE_REF_ENV]: ' abap2UI5=1.152.0 , abap2UI5/docs=4f2a9c1,SAMPLES-CONTROLS=release/1.0 ' });
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.refs, { a2ui5: '1.152.0', docs: '4f2a9c1', corpus: 'release/1.0' });
+  const bad = remoteRefs({ [REMOTE_REF_ENV]: 'abap2UI5,nope=main,docs=../../etc,docs=a b,=x,samples=v1' });
+  assert.deepEqual(bad.refs, { samples: 'v1' });
+  assert.equal(bad.problems.length, 5);
+  assert.match(bad.problems[0], /'abap2UI5' is not <repository>=<ref>/);
+  assert.match(bad.problems[1], /'nope=main' names no mirrored repository \(.*abap2UI5.*docs.*\)/);
+  assert.match(bad.problems[2], /the ref is not a tag, branch or commit name/);
+});
+
+test('a pinned mirror is read from its ref, and a changed pin refetches whatever the TTL says', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `content of ${rel}`]));
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v1.2.3';
+  const pinned = fakeFetch(files);
+  const first = await hydrate('corpus', { fetchImpl: pinned });
+  assert.ok(first.fetched, JSON.stringify(first));
+  assert.ok(pinned.calls.length > 0);
+  for (const url of pinned.calls) assert.match(url, /\/abap2UI5\/samples-controls\/v1\.2\.3\//, url);
+  assert.equal(readMarker(remoteRoot('corpus')).branch, 'v1.2.3');
+  assert.equal(mirrorFresh('corpus'), true);
+  // a file read on demand, from the pinned ref
+  const demand = fakeFetch({ 'src/x.clas.abap': 'from v1.2.3' });
+  const at = await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: demand });
+  assert.match(demand.calls[0], /\/v1\.2\.3\/src\/x\.clas\.abap$/);
+  assert.equal(fs.readFileSync(at, 'utf8'), 'from v1.2.3');
+
+  // the pin moves: the fresh mirror is the other ref's, so this one is fetched into a directory of its own
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v2.0.0';
+  assert.equal(mirrorFresh('corpus'), false);
+  const moved = fakeFetch(files);
+  const second = await hydrate('corpus', { fetchImpl: moved });
+  assert.ok(second.fetched);
+  for (const url of moved.calls) assert.match(url, /\/v2\.0\.0\//, url);
+  assert.notEqual(second.root, first.root);
+  assert.ok(!fs.existsSync(path.join(second.root, 'src/x.clas.abap')), 'a file of the other ref is in the mirror');
+  // and back: the first copy is still there, no download
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v1.2.3';
+  const back = fakeFetch(files);
+  assert.deepEqual(await hydrate('corpus', { fetchImpl: back }), { root: first.root, fetched: false, fromCache: true });
+  assert.equal(back.calls.length, 0);
+
+  // the pin is taken away: main again
+  delete process.env[REMOTE_REF_ENV];
+  assert.equal(mirrorFresh('corpus'), false);
+  const main = fakeFetch(files);
+  await hydrate('corpus', { fetchImpl: main });
+  for (const url of main.calls) assert.match(url, /\/samples-controls\/main\//, url);
+  assert.equal(mirrorFresh('corpus'), true);
+}));
+
+/* The cache is per user, the pin per server: what one server fetched must
+ * never be the answer of another one with a different pin. */
+test('a pin to a ref that is not there is reported, never answered from the main in the cache', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `main's ${rel}`]));
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files) })).fetched);
+  await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({ 'src/x.clas.abap': 'main' }) });
+  // asked of the mirror, not of resolveKey: a sibling checkout beside this one comes before it there
+  const mainRoot = remoteRoot('corpus');
+  assert.ok(mirrorUsable('corpus'));
+
+  process.env[REMOTE_REF_ENV] = 'samples-controls=v9.9.9';
+  const gone = await hydrate('corpus', { fetchImpl: fakeFetch({}) });
+  assert.equal(gone.root, null, JSON.stringify(gone));
+  assert.equal(mirrorUsable('corpus'), false, 'the mirror of main stood in for the pinned ref');
+  assert.match(remoteStatus('corpus'), /HTTP 404 .*A2UI5_MCP_REMOTE_REF pins abap2UI5\/samples-controls to 'v9\.9\.9'/);
+  await assert.rejects(fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({}) }), /v9\.9\.9/);
+
+  // the other server is untouched
+  delete process.env[REMOTE_REF_ENV];
+  assert.equal(remoteRoot('corpus'), mainRoot);
+  assert.equal(mirrorFresh('corpus'), true);
+}));
+
+test('a mirror directory an older version filled from a pinned ref is refetched, and not served meanwhile', withEnv(async () => {
+  const files = Object.fromEntries(REMOTE_FILES.corpus.map((rel) => [rel, `content of ${rel}`]));
+  const { root } = await hydrate('corpus', { fetchImpl: fakeFetch(files) });
+  const at = await fetchRemoteFile('corpus', 'src/x.clas.abap', { fetchImpl: fakeFetch({ 'src/x.clas.abap': 'old' }) });
+  // what that version left: the plain directory, its marker naming the pin
+  fs.writeFileSync(path.join(root, MARKER), JSON.stringify({ ...readMarker(root), branch: 'v1.2.3' }));
+  assert.equal((await hydrate('corpus', { fetchImpl: fakeFetch({}) })).root, null);
+  assert.equal(mirrorUsable('corpus'), false);
+  assert.ok((await hydrate('corpus', { fetchImpl: fakeFetch(files), force: true })).fetched);
+  assert.ok(mirrorUsable('corpus'));
+  assert.equal(remoteRoot('corpus'), root);
+  assert.ok(!fs.existsSync(at), 'a file of the other ref stayed in the mirror');
 }));

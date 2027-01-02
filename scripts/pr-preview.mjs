@@ -26,7 +26,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { changedClassFiles, isApp, classOfFile, checkManifest, commentBody, linkPolicy, MANIFEST_VERSION, MAX_APPS } from '../lib/pr-preview.mjs';
+import { changedClassFiles, changedApps, buildReason, classOfFile, checkManifest, commentBody, linkPolicy, MANIFEST_VERSION, MAX_APPS } from '../lib/pr-preview.mjs';
+import { superclassesOf } from '../lib/app-class.mjs';
 
 const TOOL = 'abap2ui5-preview';
 const COMMENT_MAX = 60_000;
@@ -46,14 +47,42 @@ export function parseArgs(argv) {
 }
 
 /* The files a playground link of a class carries: the class and its includes beside it. */
-function linkFiles(classFile) {
-  const files = [{ name: path.basename(classFile).toLowerCase(), source: fs.readFileSync(classFile, 'utf8').replace(/^﻿/, '') }];
+export function linkFiles(classFile) {
+  const files = [{ name: path.basename(classFile).toLowerCase(), source: fs.readFileSync(classFile, 'utf8').replace(/^\uFEFF/, '') }];
   for (const include of ['testclasses', 'locals_def', 'locals_imp']) {
     const at = classFile.replace(/\.clas\.abap$/i, `.clas.${include}.abap`);
-    if (fs.existsSync(at)) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^﻿/, '') });
+    if (fs.lstatSync(at, { throwIfNoEntry: false })?.isFile()) files.push({ name: path.basename(at).toLowerCase(), source: fs.readFileSync(at, 'utf8').replace(/^\uFEFF/, '') });
   }
   return files;
 }
+
+/** The file of every class under the paths of a checkout, by lower-case
+ *  class name. Symbolic links are not followed: the checkout is the pull
+ *  request's. */
+export function classFiles(dir, paths) {
+  const files = new Map();
+  const walk = (d) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return; // a path one side does not have
+    }
+    for (const e of entries) {
+      const at = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(at);
+      } else if (e.isFile() && /^[^.]+\.clas\.abap$/i.test(e.name)) {
+        files.set(classOfFile(at), at);
+      }
+    }
+  };
+  for (const p of paths) walk(path.join(dir, p));
+  return files;
+}
+
+/** Their sources, as lib/app-class.mjs judges them. */
+export const sourcesOf = (files) => new Map([...files].map(([name, file]) => [name, fs.readFileSync(file, 'utf8')]));
 
 async function shoot(opts) {
   for (const k of ['head', 'changed', 'out', 'pr', 'headSha', 'baseSha']) if (!opts[k]) throw new Error(`--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required`);
@@ -66,20 +95,18 @@ async function shoot(opts) {
   const changed = fs.readFileSync(opts.changed, 'utf8').split('\n');
   const candidates = changedClassFiles(changed, opts.paths);
   const sides = [['before', opts.base], ['after', opts.head]].filter(([, dir]) => dir);
-  const read = (dir, file) => {
-    try {
-      return fs.readFileSync(path.join(dir, file), 'utf8');
-    } catch {
-      return null;
-    }
-  };
-  const apps = candidates
-    .filter((f) => isApp(read(opts.head, f)) || (opts.base && isApp(read(opts.base, f))))
+  const headFiles = classFiles(opts.head, opts.paths);
+  const headSources = sourcesOf(headFiles);
+  const appFiles = changedApps(candidates, [headSources, ...(opts.base ? [sourcesOf(classFiles(opts.base, opts.paths))] : [])]);
+  const apps = appFiles
     .slice(0, MAX_APPS)
     .map((file) => ({ class: classOfFile(file), file }));
   for (const app of apps) {
     const at = path.join(opts.head, app.file);
-    if (fs.existsSync(at)) app.link = playgroundLink({ files: linkFiles(at), startClass: app.class, view: 'app' }).url;
+    if (headFiles.get(app.class) !== at) continue; // gone from the head, or a link there
+    // with the base classes it inherits from: the playground has nothing but the link
+    const files = [at, ...superclassesOf(headSources, app.class).map((name) => headFiles.get(name))].flatMap(linkFiles);
+    app.link = playgroundLink({ files, startClass: app.class, view: 'app' }).url;
   }
   for (const [side, dir] of sides) {
     const box = sandbox().dir;
@@ -90,7 +117,7 @@ async function shoot(opts) {
     try {
       for (const p of opts.paths) if (fs.existsSync(path.join(dir, p))) deployFolder({ dir: path.join(dir, p) });
       const built = await buildBackend({ mode: 'auto', withLint: false, onLine: () => {} });
-      if (!built.ok) throw new Error(`the build failed: ${String(built.reason || '').split('\n')[0]}`);
+      if (!built.ok) throw new Error(`the build failed: ${buildReason(built.tail)}`);
       await startBackend();
       for (const a of present) {
         const r = await runApp({ className: a.class, timeoutMs: 90000, viewport: { width: 1280, height: 800 } });
@@ -107,9 +134,10 @@ async function shoot(opts) {
       await stopBackend().catch(() => {});
     }
   }
-  const manifest = { manifestVersion: MANIFEST_VERSION, pr: Number(opts.pr), headSha: opts.headSha, baseSha: opts.baseSha, apps };
+  const manifest = { manifestVersion: MANIFEST_VERSION, pr: Number(opts.pr), headSha: opts.headSha, baseSha: opts.baseSha, apps, omitted: appFiles.length - apps.length };
   fs.writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   process.stderr.write(`${TOOL}: ${apps.length} app(s) - ${apps.map((a) => a.class).join(', ') || 'none changed'}\n`);
+  for (const a of apps) for (const [side] of sides) if (a[side] && a[side].error) process.stderr.write(`${TOOL}: ${a.class} ${side}: ${a[side].error.replace(/\s+/g, ' ')}\n`);
   return 0;
 }
 

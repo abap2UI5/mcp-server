@@ -25,13 +25,15 @@
  * one source and `--sync` rewrites it; the gate fails when the file on disk
  * is not what server.json renders to. glama.json (Glama, glama.ai) carries
  * only what its documentation asks for - the schema URL and the GitHub user
- * names of the maintainers - and the gate checks exactly that.
+ * names of the maintainers - and the gate checks exactly that. The table of
+ * the variables in docs/agents/environment.md is rendered the same way
+ * (renderEnvTable below).
  *
  *   node scripts/check-server-json.mjs          (npm run check:server-json)
  *   node scripts/check-server-json.mjs --sync   (the `version` lifecycle script)
  *
  * --sync first writes package.json's version into both version fields of
- * server.json and renders smithery.yaml. package.json's `version` script runs
+ * server.json and renders smithery.yaml and the environment table. package.json's `version` script runs
  * it, so `npm version patch|minor|major` - which bumps package.json and the
  * lockfile, then runs that script, then commits and tags - brings server.json
  * and smithery.yaml along in the same commit (the script `git add`s them).
@@ -54,6 +56,7 @@ export const NOT_LISTED = {
   GH_TOKEN: 'alias of GITHUB_TOKEN, named in its description',
   AI_DEMOKIT_HOME: 'pre-rename alias of SAMPLES_CONTROLS_HOME, still read for old setups',
   ABAP2UI5_MCP_HOME: "the VS Code extension's variable for a checkout of this repository; the server resolves nothing with it",
+  NODE_USE_ENV_PROXY: "node's own switch for its HTTPS_PROXY support; the server only keeps it working for a pinned system",
 };
 
 /** In server.json, but read by a child the server spawns rather than by its own code.
@@ -67,7 +70,7 @@ const ENV_PATTERNS = [
   // the timeouts are read through a helper by name (timeoutOf('A2UI5_MCP_...'))
   /\b(A2UI5_MCP_[A-Z0-9_]+)\b/g,
   // an injectable environment (`env = process.env` as a parameter, for the
-  // tests): resolvePopups reads POPUPS_HOME that way, and the two patterns
+  // tests): resolveUiKit reads UI_KIT_HOME that way, and the two patterns
   // above never saw it
   /\benv\.([A-Z][A-Z0-9_]*)/g,
   /\benv\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\]/g,
@@ -185,6 +188,68 @@ export function smitheryCommandFunction(yamlText) {
   return new Function(`return (${m[1].replace(/^    /gm, '')});`)();
 }
 
+/*
+ * docs/agents/environment.md carries the table of every environment variable,
+ * RENDERED from server.json between two marker comments. The variables were a
+ * single running sentence in AGENTS.md that a new variable was appended to;
+ * a table somebody writes by hand is the same list a second time. Like
+ * smithery.yaml: one source, `--sync` rewrites the block, the gate fails when
+ * the file on disk is not what server.json renders to. What the table cannot
+ * say (which function reads the variable, what is refused) is prose below the
+ * block, and stays hand-written.
+ */
+export const ENV_DOC = 'docs/agents/environment.md';
+const ENV_DOC_START = '<!-- env-table:start - rendered from server.json by scripts/check-server-json.mjs --sync; do not edit by hand -->';
+const ENV_DOC_END = '<!-- env-table:end -->';
+
+/** A table cell: one line, a pipe escaped. */
+const cell = (s) => String(s).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
+
+/** The block between the markers, as server.json (and NOT_LISTED) render it. */
+export function renderEnvTable({ server }) {
+  const vars = server.packages[0].environmentVariables || [];
+  const lines = [
+    ENV_DOC_START,
+    '',
+    `${vars.length} variables, none required. A set variable is authoritative: a value that cannot be used is reported, never replaced by a guess.`,
+    '',
+    '| Variable | What it does |',
+    '| --- | --- |',
+    ...vars.map((v) => {
+      const notes = [
+        ...(Array.isArray(v.choices) && v.choices.length ? [`Values: ${v.choices.map((c) => `\`${c}\``).join(', ')}.`] : []),
+        ...(v.isSecret ? ['Secret.'] : []),
+      ];
+      return `| \`${v.name}\` | ${cell([v.description, ...notes].join(' '))} |`;
+    }),
+    '',
+    'Read by the code and deliberately not in server.json:',
+    '',
+    '| Variable | Why it is not listed |',
+    '| --- | --- |',
+    ...Object.entries(NOT_LISTED).map(([name, why]) => `| \`${name}\` | ${cell(why)} |`),
+    '',
+    ENV_DOC_END,
+  ];
+  return lines.join('\n');
+}
+
+/** The rendered block inside `doc`, or null when the markers are not there. */
+function envTableOf(doc) {
+  const from = doc.indexOf(ENV_DOC_START);
+  const to = doc.indexOf(ENV_DOC_END);
+  return from < 0 || to < from ? null : doc.slice(from, to + ENV_DOC_END.length);
+}
+
+/** Pure: the problems of the environment table in docs/agents/environment.md. */
+export function envDocProblems({ server, doc }) {
+  const block = envTableOf(String(doc || ''));
+  if (block === null) return [`${ENV_DOC} has no environment table (the env-table:start / env-table:end markers)`];
+  return block === renderEnvTable({ server })
+    ? []
+    : [`the environment table in ${ENV_DOC} is not what server.json renders to - run: node scripts/check-server-json.mjs --sync`];
+}
+
 /** Pure: the problems of the two directory manifests. */
 export function manifestProblems({ pkg, server, smithery, glama }) {
   const problems = [];
@@ -211,11 +276,13 @@ export function checkRepo(root = ROOT) {
   const smithery = fs.existsSync(path.join(root, 'smithery.yaml')) ? fs.readFileSync(path.join(root, 'smithery.yaml'), 'utf8') : '';
   let glama = null;
   try { glama = JSON.parse(fs.readFileSync(path.join(root, 'glama.json'), 'utf8')); } catch { /* reported below */ }
+  const envDoc = fs.existsSync(path.join(root, ENV_DOC)) ? fs.readFileSync(path.join(root, ENV_DOC), 'utf8') : '';
   const problems = [
     ...serverJsonProblems({ pkg, server, envRead: envVarsReadByServer(root) }),
     ...manifestProblems({ pkg, server, smithery, glama }),
+    ...envDocProblems({ server, doc: envDoc }),
   ];
-  return { pkg, server, smithery, glama, problems };
+  return { pkg, server, smithery, glama, envDoc, problems };
 }
 
 /** Write package.json's version into server.json's two version fields; true when it changed. */
@@ -243,15 +310,30 @@ export function syncSmithery(root = ROOT) {
   return true;
 }
 
+/** Render the environment table into docs/agents/environment.md; true when the file changed. */
+export function syncEnvDoc(root = ROOT) {
+  const file = path.join(root, ENV_DOC);
+  if (!fs.existsSync(file)) return false;
+  const before = fs.readFileSync(file, 'utf8');
+  const block = envTableOf(before);
+  if (block === null) return false;
+  const server = JSON.parse(fs.readFileSync(path.join(root, 'server.json'), 'utf8'));
+  const after = before.replace(block, () => renderEnvTable({ server }));
+  if (after === before) return false;
+  fs.writeFileSync(file, after);
+  return true;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--sync')) {
     if (syncVersions()) console.log('server.json: versions synced from package.json');
     if (syncSmithery()) console.log('smithery.yaml: rendered from server.json');
+    if (syncEnvDoc()) console.log(`${ENV_DOC}: the environment table rendered from server.json`);
   }
   const { pkg, server, problems } = checkRepo();
   if (problems.length) {
     for (const p of problems) console.error(`check-server-json: ${p}`);
     process.exit(1);
   }
-  console.log(`server.json ok: ${server.name} ${server.version} = ${pkg.name}@${pkg.version}, ${server.packages[0].environmentVariables.length} environment variables; smithery.yaml and glama.json agree`);
+  console.log(`server.json ok: ${server.name} ${server.version} = ${pkg.name}@${pkg.version}, ${server.packages[0].environmentVariables.length} environment variables; smithery.yaml, glama.json and ${ENV_DOC} agree`);
 }

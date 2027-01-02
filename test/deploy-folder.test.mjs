@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { folderObjects, objectsMatcher } from '../lib/runtime.mjs';
+import { appClassesOf, folderObjects, issueList, objectsMatcher, deployApp } from '../lib/runtime.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = 'CLASS zcl_fold_app DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.\nCLASS zcl_fold_app IMPLEMENTATION.\nENDCLASS.\n';
@@ -46,6 +46,18 @@ test('folderObjects takes classes with their includes, interfaces and tables, an
     assert.ok(skipped.includes('README.md'), skipped.join(' | '));
     assert.ok(skipped.some((s) => s.startsWith(path.join('lib', 'zorphan.clas.xml'))), 'a sidecar without its source is skipped, not deployed');
     assert.ok(!skipped.some((s) => /package\.devc|zcl_ignored|zcl_hidden/.test(s)), skipped.join(' | '));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('folderObjects takes the domains and table types the data elements, tables and classes are typed with', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-fold-ddic-'));
+  try {
+    for (const f of ['zord_status.doma.xml', 'zord_status.dtel.xml', 'zord_head.tabl.xml', 'zord_head_t.ttyp.xml']) fs.writeFileSync(path.join(base, f), '<abapGit/>');
+    const { objects, skipped } = folderObjects(base);
+    assert.deepEqual(objects.map((o) => `${o.name}.${o.type}`).sort(), ['zord_head.tabl', 'zord_head_t.ttyp', 'zord_status.doma', 'zord_status.dtel']);
+    assert.deepEqual(skipped, [], 'a skipped domain left its data element without a type, and the build failed on the table');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -104,6 +116,41 @@ async function withServer(base, fn) {
   }
 }
 
+test('the apps of a folder: chained INTERFACES and a superclass count, an abstract base and a comment do not', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-fold-apps-'));
+  const clas = (name, head, body) => fs.writeFileSync(path.join(base, `${name}.clas.abap`),
+    `CLASS ${name} DEFINITION PUBLIC ${head}.\n  PUBLIC SECTION.\n${body}\nENDCLASS.\nCLASS ${name} IMPLEMENTATION.\nENDCLASS.\n`.replace(/\n/g, '\r\n'));
+  try {
+    clas('zcl_plain', 'FINAL', '    INTERFACES z2ui5_if_app.');
+    clas('zcl_chained', 'FINAL', '    INTERFACES:\n      if_serializable_object, " kept in the draft.\n      z2ui5_if_app.');
+    clas('zcl_base', 'ABSTRACT', '    INTERFACES z2ui5_if_app ALL METHODS ABSTRACT.');
+    clas('zcl_mid', 'INHERITING FROM zcl_base\n  ABSTRACT', '');
+    clas('zcl_list', 'INHERITING FROM ZCL_MID FINAL', '');
+    clas('zcl_note', 'FINAL', '*    INTERFACES z2ui5_if_app.\n    " INTERFACES z2ui5_if_app.\n    INTERFACES zif_z2ui5_if_app_like.');
+    clas('zcl_loop', 'INHERITING FROM zcl_loop', '');
+    assert.deepEqual(appClassesOf(folderObjects(base).objects).sort(), ['zcl_chained', 'zcl_list', 'zcl_plain']);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('one class that is an app through its superclass: the folder tools are named, not a missing interface', () => {
+  const source = 'CLASS zcl_list DEFINITION PUBLIC INHERITING FROM zcl_base.\nENDCLASS.\nCLASS zcl_list IMPLEMENTATION.\nENDCLASS.\n';
+  assert.throws(() => deployApp({ className: 'zcl_list', source }), /inherits from zcl_base.*deploy_folder/s);
+});
+
+test('a finding names its file, unless it is in the source of the one class linted', () => {
+  const issue = (file) => ({ key: 'check_subrc', description: 'Check sy-subrc', file, start: { row: 8, col: 5 } });
+  assert.deepEqual(issueList([issue('/ws/sandbox/zcl_a.clas.locals_imp.abap'), issue('C:\\ws\\sandbox\\zif_b.intf.abap')]), [
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zcl_a.clas.locals_imp.abap', line: 8 },
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zif_b.intf.abap', line: 8 },
+  ]);
+  assert.deepEqual(issueList([issue('/ws/sandbox/zcl_a.clas.abap'), issue('/ws/sandbox/zcl_a.clas.testclasses.abap')], 'zcl_a.clas.abap'), [
+    { rule: 'check_subrc', message: 'Check sy-subrc', line: 8 },
+    { rule: 'check_subrc', message: 'Check sy-subrc', file: 'zcl_a.clas.testclasses.abap', line: 8 },
+  ]);
+});
+
 test('deploy_folder writes every object into the sandbox, names the apps, and replaces an object whole', async () => {
   const base = project();
   fs.mkdirSync(path.join(base, 'corpus', 'scripts'), { recursive: true });
@@ -129,6 +176,32 @@ test('deploy_folder writes every object into the sandbox, names the apps, and re
       const none = await call('deploy_folder', { path: path.join(base, 'corpus', 'scripts'), lint: false });
       assert.equal(none.isError, true);
       assert.match(none.text, /no ABAP object/);
+    });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('remove_app lists and removes what deploy_folder deployed besides the classes', async () => {
+  const base = project();
+  fs.mkdirSync(path.join(base, 'corpus', 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'corpus', 'scripts', 'e2e-build.mjs'), '// probe\n');
+  fs.writeFileSync(path.join(base, 'src', 'lib', 'zord_status.dtel.xml'), '<abapGit/>');
+  fs.writeFileSync(path.join(base, 'src', 'lib', 'zord_status.doma.xml'), '<abapGit/>');
+  try {
+    await withServer(base, async (call) => {
+      await call('deploy_folder', { path: path.join(base, 'src'), lint: false });
+      const list = async () => JSON.parse((await call('remove_app', {})).text);
+      const remove = async (name) => JSON.parse((await call('remove_app', { class_name: name })).text);
+      assert.deepEqual((await list()).otherObjects, ['zfold_tab.tabl', 'zif_fold.intf', 'zord_status.doma', 'zord_status.dtel']);
+      assert.deepEqual((await list()).devApps.sort(), ['zcl_fold_app', 'zcl_fold_help'], 'the classes as before');
+      const gone = await remove('zif_fold');
+      assert.equal(gone.removed, 1);
+      assert.deepEqual(gone.objects, ['zif_fold.intf']);
+      assert.deepEqual((await remove('zord_status.doma')).objects, ['zord_status.doma'], 'the one named by its type');
+      assert.deepEqual((await list()).otherObjects, ['zfold_tab.tabl', 'zord_status.dtel']);
+      assert.equal((await remove('zif_fold')).removed, 0);
+      assert.equal((await call('remove_app', { class_name: '../zif_fold.intf' })).isError, true, 'the name gate holds with a type too');
     });
   } finally {
     fs.rmSync(base, { recursive: true, force: true });

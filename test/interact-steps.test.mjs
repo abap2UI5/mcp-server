@@ -67,10 +67,12 @@ const PAGE = `<!doctype html><html><body style="margin:0">
 <canvas id="__xmlview0--pad" width="200" height="100" style="display:block"></canvas>
 <p id="trace">none</p>
 <iframe id="viewer" src="data:application/pdf;base64,${Buffer.from(PDF).toString('base64')}"></iframe>
+<iframe id="blob"></iframe>
 <a id="dl" href="data:text/plain;base64,${Buffer.from('hello file').toString('base64')}" download="hello.txt">Download</a>
 <input id="field" value="typed">
 <script>
   const c = document.getElementById('__xmlview0--pad');
+  document.getElementById('blob').src = URL.createObjectURL(new Blob(['a;b'], { type: 'text/csv' }));
   let down = null;
   c.addEventListener('mousedown', (e) => { down = [e.offsetX, e.offsetY]; });
   c.addEventListener('mouseup', (e) => { if (down) document.getElementById('trace').textContent = down.join(',') + '->' + e.offsetX + ',' + e.offsetY; down = null; });
@@ -103,7 +105,9 @@ test('drag draws on a canvas, read answers an attribute, save and a download lan
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shots-'));
   const before = process.env.A2UI5_MCP_SCREENSHOT_DIR;
   process.env.A2UI5_MCP_SCREENSHOT_DIR = dir;
-  const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE));
+  // the framework's page carries this policy: an iframe may show a data: or
+  // blob: document, a script may not fetch it - every `save` of one failed
+  const srv = http.createServer((req, res) => req.url !== '/stalled' && res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "connect-src 'self'" }).end(PAGE));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const ctx = await browser.newContext({ acceptDownloads: true });
   try {
@@ -127,6 +131,19 @@ test('drag draws on a canvas, read answers an attribute, save and a download lan
     assert.equal(fs.readFileSync(file.path, 'utf8'), PDF);
     assert.match(file.path, /\.pdf$/);
     assert.ok(file.path.startsWith(path.join(dir, 'files')));
+
+    const [blob] = parseActions([{ action: 'save', id: 'blob', name: 'table' }]);
+    const csv = await saveResource(page, locate(page, blob), blob, 5000, state);
+    assert.equal(fs.readFileSync(csv.path, 'utf8'), 'a;b');
+    assert.match(csv.path, /-table\.csv$/, 'the type the page gave the blob is the extension');
+    const [own] = parseActions([{ action: 'save', id: 'dl', attribute: 'data-url' }]);
+    await page.evaluate(() => document.getElementById('dl').setAttribute('data-url', '/sub/page'));
+    const fetched = await saveResource(page, locate(page, own), own, 5000, state);
+    assert.match(fetched.path, /-page\.html$/, 'a backend URL is fetched in the page');
+    assert.equal(fs.readFileSync(fetched.path, 'utf8'), PAGE);
+
+    await page.evaluate(() => document.getElementById('dl').setAttribute('data-url', '/stalled'));
+    await assert.rejects(saveResource(page, locate(page, own), own, 300, state), /fetching it was not answered within 300 ms/);
 
     const download = page.waitForEvent('download');
     await page.click('#dl');

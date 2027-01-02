@@ -52,6 +52,12 @@ test('which class starts: the one named, else the one app class, else the only c
   assert.equal(orderFiles([app('zcl_a'), app('zcl_b')], 'ZCL_B')[0].name, 'zcl_b.clas.abap');
   assert.throws(() => orderFiles([app('zcl_a'), app('zcl_b')]), /2 classes implement z2ui5_if_app - name the one to start with class_name \(zcl_a, zcl_b\)/);
   assert.throws(() => orderFiles([helper('zcl_a'), helper('zcl_b')]), /no class implements z2ui5_if_app - name the one to start/);
+  // an app on an abstract base class is the app, and a chained INTERFACES names one too
+  const base = { name: 'zcl_base.clas.abap', source: 'CLASS zcl_base DEFINITION PUBLIC ABSTRACT.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.' };
+  const sub = { name: 'zcl_sub.clas.abap', source: 'CLASS zcl_sub DEFINITION PUBLIC INHERITING FROM zcl_base.\nENDCLASS.' };
+  assert.equal(orderFiles([base, sub])[0].name, 'zcl_sub.clas.abap');
+  const chained = { name: 'zcl_c.clas.abap', source: 'CLASS zcl_c DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES: if_serializable_object, z2ui5_if_app.\nENDCLASS.' };
+  assert.equal(orderFiles([helper('zcl_h'), chained])[0].name, 'zcl_c.clas.abap');
   assert.throws(() => orderFiles([app('zcl_a')], 'zcl_x'), /zcl_x is no class among the files \(zcl_a\)/);
   assert.throws(() => orderFiles([{ name: 'zif_x.intf.abap', source: 'INTERFACE zif_x PUBLIC.\nENDINTERFACE.' }]), /no class among the files/);
 });

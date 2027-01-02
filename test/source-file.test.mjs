@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { FILE_TOOLS, FILE_MAX, sourceFromFile, resolveSourceFile, writeSourceFile } from '../lib/source-file.mjs';
 import { TOOLS } from '../lib/tools.mjs';
+import { handle } from '../lib/handlers.mjs';
 import { lintConfigOf } from '../lib/repos.mjs';
 
 const BOM = String.fromCharCode(0xFEFF);
@@ -56,6 +57,46 @@ test('a class file is read - and its test include, unless the call brings its ow
   assert.deepEqual(info, { path: file, bom: false, kind: 'abap', testclassesFrom: path.join(dir, 'src', 'zcl_app.clas.testclasses.abap') });
   assert.equal(sourceFromFile('verify_app', { file, testclasses: 'own' }).testclasses, 'own');
   assert.equal(sourceFromFile('validate_view', { file }).testclasses, undefined, 'a tool that takes no testclasses');
+});
+
+test('the local classes beside a class file are deployed with it; a class sent as text leaves them alone', async () => {
+  const dir = project();
+  const file = path.join(dir, 'src', 'zcl_app.clas.abap');
+  const locals = path.join(dir, 'src', 'zcl_app.clas.locals_imp.abap');
+  const app = CLASS.replace('PUBLIC.\n', 'PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\n');
+  fs.writeFileSync(file, app);
+  fs.writeFileSync(locals, `${BOM}CLASS lcl_view DEFINITION.\nENDCLASS.\n`);
+  // a throwaway corpus is the sandbox
+  const corpus = path.join(dir, 'corpus');
+  fs.mkdirSync(path.join(corpus, 'src', '01'), { recursive: true });
+  fs.writeFileSync(path.join(corpus, 'CAPABILITIES.md'), '# c\n');
+  const saved = process.env.SAMPLES_CONTROLS_HOME;
+  process.env.SAMPLES_CONTROLS_HOME = corpus;
+  const deploy = async (args) => {
+    const sourceFile = {};
+    const res = await handle('deploy_app', sourceFromFile('deploy_app', { lint: false, ...args }, { info: sourceFile }), { sourceFile });
+    assert.ok(!res.isError, res.content[0].text);
+    return JSON.parse(res.content[0].text);
+  };
+  try {
+    const reply = await deploy({ file });
+    assert.deepEqual(reply.includesFrom, [locals]);
+    const deployed = path.join(path.dirname(reply.file), 'zcl_app.clas.locals_imp.abap');
+    assert.equal(fs.readFileSync(deployed, 'utf8'), 'CLASS lcl_view DEFINITION.\nENDCLASS.\n');
+    await deploy({ abap_source: app });
+    assert.ok(fs.existsSync(deployed), 'text says nothing about the includes');
+    const plain = path.join(dir, 'zcl_app.abap');
+    fs.writeFileSync(plain, app);
+    await deploy({ file: plain });
+    assert.ok(fs.existsSync(deployed), 'neither does a file that is no abapGit class file');
+    fs.rmSync(locals);
+    assert.equal((await deploy({ file })).includesFrom, undefined);
+    assert.ok(!fs.existsSync(deployed), 'the class on disk has none any more');
+  } finally {
+    if (saved === undefined) delete process.env.SAMPLES_CONTROLS_HOME;
+    else process.env.SAMPLES_CONTROLS_HOME = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a relative path is looked for under the working directory, then the workspace root', () => {

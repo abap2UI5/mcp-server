@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   normalizeFingerprint, pinMatches, nodeRequest, isLoopbackHost, describeTls, PIN_MISMATCH,
   systemEndpoint, maskedUrl, systemLocation, systemConfig, describeConfig, systemClassName, cookieJar, createSystemHttp, createSystemTransport,
-  parseAdtClassRefs, adtSearchUrl, networkProblem, runPasswordCommand, checkSystem, isStartPage, PROBE_CLASS,
+  parseAdtClassRefs, adtSearchUrl, searchClasses, networkProblem, runPasswordCommand, checkSystem, isStartPage, PROBE_CLASS,
 } from '../lib/system.mjs';
 import { SYSTEM_TOOLS, SYSTEM_TOOL_NAMES } from '../lib/system-tools.mjs';
 import { AgentError, createAppClient } from '../lib/appclient.mjs';
@@ -202,6 +202,12 @@ test('a pinned certificate is accepted without a CA, any other is refused before
       assert.equal(res.body, 'ok');
     }
     assert.equal(sys.seen.requests, 2);
+    // and over a NEW connection each time: a resumed TLS session presents no certificate
+    for (let i = 0; i < 3; i++) {
+      const res = await nodeRequest(sys.url, { headers: { authorization: 'Basic x', connection: 'close' }, pin: sys.fingerprint });
+      assert.equal(res.status, 200);
+    }
+    sys.seen.requests = 2;
     // another pin: refused with nothing written - not the request line, not the logon
     sys.seen.bytes = 0;
     await assert.rejects(
@@ -221,6 +227,45 @@ test('a pinned certificate is accepted without a CA, any other is refused before
     // a pin on a plain http connection is never satisfied
     await assert.rejects(nodeRequest('http://127.0.0.1:9/x', { pin: sys.fingerprint }), (e) => e.code === PIN_MISMATCH || e.code === 'ECONNREFUSED');
   } finally {
+    sys.close();
+  }
+});
+
+test('the pin holds through a proxy node is told to use: the pinned certificate answers, another gets no byte', { skip: !HAVE_OPENSSL && 'needs openssl on PATH' }, async () => {
+  const sys = await tlsSystem();
+  const through = [];
+  const proxy = http.createServer();
+  proxy.on('connect', (req, client, head) => {
+    through.push(req.url);
+    const up = net.connect(Number(new URL(sys.url).port), '127.0.0.1', () => {
+      client.write('HTTP/1.1 200 OK\r\n\r\n');
+      up.write(head);
+      up.pipe(client).pipe(up);
+    });
+    for (const socket of [up, client]) socket.on('error', () => { up.destroy(); client.destroy(); });
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  try {
+    const at = `http://127.0.0.1:${proxy.address().port}`;
+    const script = `import { nodeRequest } from ${JSON.stringify(new URL('../lib/system.mjs', import.meta.url).href)};
+const [url, good] = process.argv.slice(1);
+const said = [];
+for (const pin of [good, 'CD'.repeat(32)]) said.push(await nodeRequest(url, { headers: { authorization: 'Basic x', connection: 'close' }, pin }).then((r) => r.status, (e) => e.code));
+console.log(JSON.stringify(said));
+process.exit(0);`;
+    const run = spawn(process.execPath, ['--input-type=module', '-e', script, sys.url, sys.fingerprint], {
+      env: { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: at, https_proxy: at, NO_PROXY: '', no_proxy: '' },
+    });
+    let out = '';
+    run.stdout.on('data', (d) => { out += d; });
+    await new Promise((r) => run.on('close', r));
+    // the switch is a later 22.x of node's; before it the request goes straight to the host
+    assert.match(out, /^\[200,"CERT_PIN_MISMATCH"\]/, out);
+    assert.equal(sys.seen.requests, 1, 'the logon went out once, to the pinned certificate');
+    if (process.allowedNodeEnvironmentFlags.has('--use-env-proxy')) assert.equal(through.length, 2, 'both went through the proxy');
+  } finally {
+    proxy.closeAllConnections();
+    proxy.close();
     sys.close();
   }
 });
@@ -309,6 +354,23 @@ test('the breaker under parallel calls: a wrong password reaches the system once
   assert.equal(calls, 1, 'the calls waited for the first answer');
   assert.equal(all[0].value.status, 401);
   assert.ok(all.slice(1).every((r) => r.status === 'rejected' && /once already/.test(r.reason.message)));
+});
+
+test('the breaker under parallel calls holds after an answer that proves no logon (a 503 while the system starts)', async () => {
+  let calls = 0;
+  let up = false;
+  const sys = createSystemHttp(cfg(), {
+    request: async () => {
+      if (!up) return { status: 503, headers: {}, body: '' };
+      calls++;
+      await new Promise((r) => setTimeout(r, 10));
+      return { status: 401, headers: {}, body: '' };
+    },
+  });
+  assert.equal((await sys.send('https://h/a')).status, 503);
+  up = true;
+  await Promise.allSettled(['b', 'c', 'd', 'e'].map((p) => sys.send(`https://h/${p}`)));
+  assert.equal(calls, 1, 'the wrong password reached the system once');
 });
 
 test('accepted once, requests run side by side; parallel first calls ask the password command once', async () => {
@@ -494,6 +556,13 @@ const LOGON_PAGE = '<html><head><title>Logon</title></head><body><form id="LOGIN
 
 /* A 200 used to be "accepted the logon" whatever it carried - a form logon
  * page included, which is exactly a logon that did NOT happen. */
+test('the ADT search: a logon page with a 200 is an error, not "no class matches"', async () => {
+  const sys = (body) => createSystemHttp(cfg(), { request: async () => ({ status: 200, headers: {}, body }) });
+  await assert.rejects(searchClasses(sys('<html><body><form action="/sap/bc/adt"><input name="sap-user"></form></body></html>'), 'https://h/x', 'z', { user: 'DEV' }),
+    (e) => e instanceof AgentError && /with a logon page, not with an ADT answer.*logon of DEV.*app_start works without the search/.test(e.message));
+  assert.deepEqual(await searchClasses(sys('<?xml version="1.0"?><adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core"/>'), 'https://h/x', 'z'), [], 'no match is still no match');
+});
+
 test('system_status: a 200 is accepted only with the abap2UI5 start page in it', async () => {
   const at = (body) => checkSystem(cfg(), createSystemHttp(cfg(), { request: async () => ({ status: 200, headers: {}, body }) }));
   const logon = await at(LOGON_PAGE);

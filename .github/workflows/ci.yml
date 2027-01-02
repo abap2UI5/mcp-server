@@ -1,48 +1,65 @@
-# Three jobs:
-#   test  — the sibling-free units (stripJsonc, the CAPABILITIES.md parser,
-#           deployApp validation, the BENIGN console filter) on a bare
-#           checkout; proves the server degrades cleanly with nothing around.
-#           First, as a step of its own, the server.json gate: the MCP
-#           Registry listing has to carry package.json's version, name and
-#           mcpName, or the registry publish fails after the npm one.
-#   audit — `npm audit` on the two runtime dependencies, separately so an
-#           advisory published overnight does not read as a failing test.
-#   smoke — the same suite in a sibling workspace (samples-controls, linter,
-#           abap2UI5, app-template and docs cloned next to this checkout), so
-#           the stdio smoke actually runs: MCP handshake, a live CAPABILITIES.md
-#           query, an `examples` search over the committed catalogue,
-#           validate_view through the linter's public exports, and the guide /
-#           client-API / docs parsers against the real upstream files. This is
-#           the job that catches a sibling drifting away from what this server
-#           consumes.
+# The jobs:
+#   unit    - the sibling-free units (stripJsonc, the CAPABILITIES.md parser,
+#             deployApp validation, the BENIGN console filter) on a bare
+#             checkout, on every Node release line this package supports;
+#             proves the server degrades cleanly with nothing around. First,
+#             as a step of its own, the server.json gate: the MCP Registry
+#             listing has to carry package.json's version, name and mcpName,
+#             or the registry publish fails after the npm one.
+#   test    - that `unit` and `windows` passed, under the one name the branch
+#             protection of main requires.
+#   windows - the same suite on Windows. The code branches on the platform in
+#             a dozen places (process trees, the npm and npx shims, links,
+#             paths) and the tests carry their own win32 skips.
+#   lint    - ESLint over server.mjs, lib/ and scripts/ (eslint.config.mjs):
+#             an undefined name, an unused import or binding, a duplicate key.
+#   audit   - `npm audit` on the runtime dependencies, separately so an
+#             advisory published overnight does not read as a failing test.
+#   smoke   - the same suite in a sibling workspace (samples-controls, linter,
+#             abap2UI5, app-template and docs cloned next to this checkout), so
+#             the stdio smoke actually runs: MCP handshake, a live CAPABILITIES.md
+#             query, an `examples` search over the committed catalogue,
+#             validate_view through the linter's public exports, and the guide /
+#             client-API / docs parsers against the real upstream files. This is
+#             the job that catches a sibling drifting away from what this server
+#             consumes - which is why the workflow also runs every night: the
+#             siblings are cloned at the tip of main, and a rename or a reformat
+#             there breaks a tool here without a push to this repository. A test
+#             that skips itself in this job fails it unless the skip is one
+#             scripts/check-skips.mjs knows, with the reason written down.
+#   browser - the tests the other jobs SKIP for want of a Chromium or a
+#             protocol checkout: test/interact-browser.test.mjs (the four
+#             page actions in a real page), test/mcp-app.test.mjs (the MCP Apps
+#             page in Chromium under the default CSP) and test/vendor.test.mjs
+#             (the vendored renderer regenerated from the protocol commit its
+#             source.json records). Playwright's Chromium is installed, the
+#             protocol commit is fetched by its sha, and the job fails when any
+#             of the three files still skips a test - a job that silently
+#             covers nothing would be worse than none.
 #
-# The backend half of the expensive loop IS covered, by `npm test` under
-# A2UI5_MCP_NETWORK_TESTS=1 (set for both jobs; the registry tests are opt-in
-# so a local run stays fast): test/npm-integration.test.mjs installs
+# The backend half of the expensive loop is covered by `npm test` under
+# A2UI5_MCP_NETWORK_TESTS=1 (set for test and smoke; the registry tests are
+# opt-in so a local run stays fast): test/npm-integration.test.mjs installs
 # @abap2ui5/node-runtime from the registry and runs deploy, build, unit tests,
 # boot and an HTTP roundtrip (about 30 s; it skips itself without registry or
 # GitHub access), and test/agent-integration.test.mjs operates an app through
-# the app_* tools on the same published package, behind the same gate. What
-# neither job covers, and should be said rather than assumed: the BROWSER half
-# of run_app/interact_app and the render half of validate_view. They need UI5
-# (the CDN, or a corpus' @openui5 packages) and a Chromium; the screenshot
-# loop - half of what this server is for - is therefore verified by hand.
+# the app_* tools on the same published package, behind the same gate.
 #
-#   browser — the tests the other two jobs SKIP for want of a Chromium or a
-#           protocol checkout: test/interact-browser.test.mjs (the four
-#           page actions in a real page), test/mcp-app.test.mjs (the MCP Apps
-#           page in Chromium under the default CSP) and test/vendor.test.mjs
-#           (the vendored renderer regenerated from the protocol commit its
-#           source.json records). Playwright's Chromium is installed, the
-#           protocol commit is fetched by its sha, and the job fails when any
-#           of the three files still skips a test - a job that silently
-#           covers nothing would be worse than none.
+# What no job covers, said rather than assumed: run_app and the render half of
+# validate_view against a real UI5 (the CDN, or a corpus' @openui5 packages) -
+# the screenshot loop is verified by hand.
 name: ci
 
 on:
   push:
     branches: [ main ]
   pull_request:
+  # every night: the smoke job reads the siblings at the tip of their main, so
+  # a change THERE is only seen by a run HERE - and without a schedule the
+  # next run was whenever somebody pushed to this repository
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -52,7 +69,59 @@ permissions:
   contents: read
 
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest release line `engines` allows, and the current LTS
+        node-version: ['22', '24']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm ci
+      - run: npm run check:server-json
+      - run: npm test
+        env:
+          A2UI5_MCP_NETWORK_TESTS: '1'
+
+  # The check the branch protection of `main` asks for by name. A matrix job
+  # reports as `unit (22)` and `unit (24)`, never under its own name, so with
+  # the matrix itself called `test` the required check would have stayed
+  # "expected" and no pull request could be merged. `always()`: a job skipped
+  # because what it needs failed counts as passed there.
   test:
+    needs: [unit, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The suite passed on every Node release and on Windows
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "unit, windows: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+
+  # The suite on Windows. It gates like the others: it was informational until
+  # it had been green once, and its first run found nineteen tests that only
+  # ran on POSIX. No registry tests: they are the npm backend end to end,
+  # which the Linux jobs cover; this one is for the platform branches.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm test
+
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,15 +130,13 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npm run check:server-json
-      - run: npm test
-        env:
-          A2UI5_MCP_NETWORK_TESTS: '1'
+      - run: npm run lint
 
   # A job of its own rather than a step in `test`: an advisory published
   # overnight is not a defect in this tree, and a red check that says `audit`
-  # tells you that without reading a log. High and above only - this package
-  # has two dependencies and neither is transitive-heavy.
+  # tells you that without reading a log. High and above only, and the
+  # runtime dependencies only (--omit=dev): what a user installs. ESLint, the
+  # one devDependency, never ships.
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -78,11 +145,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - run: npm audit --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
 
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,12 +183,36 @@ jobs:
       # the documentation site's sources - docs_search reads them, and its
       # smoke assertions only run when the checkout is there
       - run: git clone --depth 1 https://github.com/abap2UI5/docs
+      # abap-cloud-gui: migrate_report runs its converter (report2UI5, which
+      # parses with the checkout's own @abaplint/core - hence npm ci there)
+      # and, with deploy: true, builds its runtime with what that takes from
+      # ui-toolkit. No job cloned it, the tests skipped themselves, and the
+      # deploy half stopped building when the addon moved from the popups
+      # addon to ui-toolkit - noticed months later, by hand. ui-toolkit is
+      # deliberately NOT checked out here: the deploy fetches it at the
+      # commit the addon pins, which is what somebody with only the addon
+      # cloned gets, and so the path this job should run.
+      - run: git clone --depth 1 https://github.com/abap2UI5-addons/abap-cloud-gui
+      - run: npm ci --ignore-scripts
+        working-directory: abap-cloud-gui
       - run: npm ci
         working-directory: mcp-server
-      - run: npm test
+      # spec to the log, TAP to a file: the skip gate below reads the file
+      - name: The suite in the sibling workspace
         working-directory: mcp-server
         env:
           A2UI5_MCP_NETWORK_TESTS: '1'
+        run: |
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=/tmp/smoke.tap \
+            "test/*.test.mjs"
+      # A test that skips itself here is a test this job does not run. The
+      # ids are the skips this job may leave out, each with its reason in
+      # scripts/check-skips.mjs; any other skip fails the job.
+      - name: No test skipped for a reason this job does not allow
+        if: always()
+        working-directory: mcp-server
+        run: node scripts/check-skips.mjs /tmp/smoke.tap --allow chromium protocol built-backend
 
   browser:
     runs-on: ubuntu-latest
@@ -174,9 +265,6 @@ jobs:
           set -euo pipefail
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=tap --test-reporter-destination=/tmp/browser.tap \
-            test/interact-browser.test.mjs test/mcp-app.test.mjs test/vendor.test.mjs
-          if ! grep -q '^# skipped 0$' /tmp/browser.tap; then
-            grep -E '# SKIP|^# skipped' /tmp/browser.tap >&2 || true
-            echo "a browser or vendor test skipped itself - the job exists so that none does" >&2
-            exit 1
-          fi
+            test/interact-browser.test.mjs test/interact-steps.test.mjs test/browser-hang.test.mjs test/mcp-app.test.mjs test/vendor.test.mjs
+          # no --allow: the job exists so that none of them skips
+          node scripts/check-skips.mjs /tmp/browser.tap

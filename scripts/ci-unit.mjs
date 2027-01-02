@@ -49,7 +49,8 @@
  *      `failed` - its first failure - and `failures`, all of them). Exit 1 on a failing test, 2 on a
  *      failed build, a class that would not transpile or an object that
  *      could not be deployed (a namespaced name), a --class without a test
- *      include or a --method no test method answers to, 0 otherwise.
+ *      include, a path that is not there or a --method no test method
+ *      answers to, 0 otherwise.
  *
  * What it deliberately does not do: lint (the project's own abaplint job
  * does that, against the same pin) and boot (run_app needs a browser; the
@@ -93,16 +94,16 @@ export { frameworkPinOf };
 /* A file of an ABAP object the way abapGit names it:
  * `<name>.<clas|intf>[.<include>].<abap|xml>` - the source, the XML sidecar
  * and a class's includes (testclasses, locals_imp, locals_def, macros) - or
- * `<name>.<tabl|dtel>.xml`, a database table (or structure) and a data
- * element, which are their XML alone. The backend creates a deployed
+ * `<name>.<tabl|dtel|doma|ttyp>.xml`, a database table (or structure), a data
+ * element, a domain and a table type, which are their XML alone. The backend creates a deployed
  * transparent table at boot, so a class under test can read and write it. */
-const OBJECT_FILE = /^([^.\s]+)\.(clas|intf|tabl|dtel)(?:\.([a-z_]+))?\.(abap|xml)$/i;
-const XML_ONLY = new Set(['tabl', 'dtel']);
+const OBJECT_FILE = /^([^.\s]+)\.(clas|intf|tabl|dtel|doma|ttyp)(?:\.([a-z_]+))?\.(abap|xml)$/i;
+const XML_ONLY = new Set(['tabl', 'dtel', 'doma', 'ttyp']);
 
-/** Every class, interface, table and data element under the paths, each
+/** Every class, interface and dictionary object under the paths, each
  *  with all of its files: `{ name, type, files: [{ path, name }],
  *  testclasses, conflict? }`. An object is there when its source
- *  (`<name>.<type>.abap`; `<name>.<tabl|dtel>.xml`) is; `conflict`
+ *  (`<name>.<type>.abap`; `<name>.<tabl|dtel|doma|ttyp>.xml`) is; `conflict`
  *  says it is there twice. */
 export function collectObjects(paths) {
   const objects = new Map();
@@ -297,10 +298,18 @@ async function main(argv) {
    * out only after the framework install and the backend build - a minute
    * or more of a CI job, and the tens of minutes of a full build on a
    * checkout - to end with the same exit 2. */
+  /* One of several paths that is not there was left out without a word: a
+   * misspelt or renamed second folder took its tests out of the run, and
+   * the job stayed green on the first one's. */
+  const gone = opts.paths.filter((p) => !fs.existsSync(p));
+  if (gone.length && gone.length < opts.paths.length) {
+    log(`no such path: ${gone.join(', ')} (in ${process.cwd()}) - its tests would be left out of the run`);
+    return 2;
+  }
   const objects = collectObjects(opts.paths);
   const classes = objects.filter((o) => o.type === 'clas');
   if (!classes.length) {
-    log(`no *.clas.abap under ${opts.paths.join(', ')}`);
+    log(`no *.clas.abap under ${opts.paths.join(', ')}${gone.length ? ` - no such path in ${process.cwd()}` : ''}`);
     return 2;
   }
   const unknown = opts.classes.filter((n) => !classes.some((c) => c.name === n));

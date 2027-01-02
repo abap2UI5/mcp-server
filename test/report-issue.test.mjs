@@ -14,7 +14,7 @@ const FIELDS = {
 
 test('an issue form gets its fields by id; a repository without one gets title and body', () => {
   const { url, cut } = issueUrl('abap2UI5', FIELDS);
-  assert.equal(cut, false);
+  assert.equal(cut, null);
   const u = new URL(url);
   assert.equal(u.origin + u.pathname, 'https://github.com/abap2UI5/abap2UI5/issues/new');
   assert.equal(u.searchParams.get('template'), 'bug_report.yml');
@@ -30,9 +30,27 @@ test('an issue form gets its fields by id; a repository without one gets title a
 test('a reproduction too long for a link is left out of it, and the answer says so', () => {
   const long = { ...FIELDS, reproduction: 'x'.repeat(MAX_URL) };
   const { url, cut } = issueUrl('abap2UI5', long);
-  assert.equal(cut, true);
+  assert.equal(cut, 'the reproduction');
   assert.ok(url.length <= MAX_URL, `link of ${url.length}`);
-  assert.match(new URL(url).searchParams.get('context'), /did not fit the link/);
+  assert.match(new URL(url).searchParams.get('context'), /did not hold the reproduction/);
+});
+
+/* only the reproduction was ever left out: a console log in what_happened
+ * made a link of 20,000 characters, and `cut` blamed a reproduction that was
+ * not there */
+test('a long report is shortened until the link holds it, whichever text is the long one', () => {
+  const log = 'GET /sap/bc/z2ui5 500 \u00e4\ud83d\ude00 {"a":1}\n'.repeat(600);
+  for (const repo of ['abap2UI5', 'samples']) {
+    for (const long of [{ whatHappened: log }, { whatHappened: log, reproduction: '' }, { environment: log }, { whatHappened: log, environment: log, version: log }]) {
+      const { url, cut } = issueUrl(repo, { ...FIELDS, ...long });
+      assert.ok(url.length <= MAX_URL, `${repo}: link of ${url.length}`);
+      assert.ok(url.length > MAX_URL * 0.8, `${repo}: link of ${url.length} - as much as fits`);
+      assert.equal(cut, long.reproduction === '' ? 'the full text' : 'the reproduction and the full text');
+      const q = new URL(url).searchParams;
+      assert.ok(!url.includes('%EF%BF%BD'), 'no character cut in half');
+      assert.match(q.get('context') || q.get('body'), /did not hold .*the full text/);
+    }
+  }
 });
 
 test('the markdown names every section given, and who found it', () => {

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnWithTimeout, buildBackend, killChildren, pruneShots, SHOTS_KEPT, openPage, onPath, createErrorLog, ERRORS_KEPT } from '../lib/runtime.mjs';
 import { sizeOf, ANSWER_BUDGET } from '../lib/budget.mjs';
 import { treeKillCommand } from '../lib/spawn.mjs';
@@ -921,7 +922,7 @@ test('every client of the backend connects to the address it binds, never to the
   // no client path names localhost for its own backend: the code (comments
   // aside) of the server, lib/ and scripts/ - the npm host's list of the
   // names it ACCEPTS is the server side and stays
-  const repo = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = ['server.mjs',
     ...fs.readdirSync(path.join(repo, 'lib')).filter((f) => f.endsWith('.mjs') && f !== 'npm-host.mjs').map((f) => `lib/${f}`),
     ...fs.readdirSync(path.join(repo, 'scripts')).filter((f) => f.endsWith('.mjs')).map((f) => `scripts/${f}`)];

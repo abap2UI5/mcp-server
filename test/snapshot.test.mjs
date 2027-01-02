@@ -839,3 +839,92 @@ test('a typed parts binding is the parts\' values: a table cell, a text beside i
   assert.deepEqual(s.texts, ['611.01 USD', '13 seats'], 'the unit the number carries is not said twice');
   assert.deepEqual(s.unsupported, []);
 });
+
+test('a bound aggregation of any other control is a table: its template\'s own properties and the bound controls inside it', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<HBox items="{/T}"><VBox><Text text="{A}"/><Title text="{A} ({N})"/><Input value="{N}"/><Text text="fixed"/><Button text="Go" press=".eB([\'GO\'], ${A})"/></VBox></HBox>'
+      + '<VBox items="{/T}"><items><CheckBox text="{A}" selected="{SEL}"/></items></VBox>'
+      + '<IconTabBar items="{/T}"><items><IconTabFilter key="{A}" count="{N}"><Text text="{B}"/></IconTabFilter></items></IconTabBar>'
+      + '<VBox items="{/T}"><HBox><Label text="Count"/><Input value="{N}"/><Text text="{A}"/><List items="{SUBS}"/></HBox></VBox>'
+      // not repeated: a static aggregation, one bound to nothing of the model
+      + '<HBox><Text text="alone"/></HBox><HBox items="{/NONE}"><Text text="template"/></HBox>',
+    ), { T: [{ A: 'a0', B: 'b0', N: 1, SEL: true }, { A: 'a1', B: 'b1', N: 2, SEL: false }] }),
+  });
+  assert.deepEqual(s.tables.map((t) => [t.control, t.selectionMode, t.editableCells, t.rows[1]]), [
+    ['sap.m.HBox', 'None', ['N'], { A: 'a1', COL2: 'a1 (2)', N: 2 }],
+    ['sap.m.VBox', 'None', ['SEL'], { A: 'a1', SEL: false }],
+    ['sap.m.IconTabBar', 'None', [], { A: 'a1', N: 2, B: 'b1' }],
+    ['sap.m.VBox', 'None', ['N'], { N: 2, A: 'a1' }],
+  ]);
+  assert.deepEqual(s.tables[3].columns, [{ name: 'N', label: 'Count' }, { name: 'A', label: 'text' }]);
+  const go = byEvent(s, 'GO');
+  assert.deepEqual([go.scope, go.table, go.args], ['row', 't1', ['$row:A']]);
+  assert.deepEqual(s.fields, [], 'an input of a row is an editable cell, not a field');
+  assert.ok(s.texts.includes('alone'));
+});
+
+test('a cell that is a layout shows the bound controls inside it, under its header; a list inside a row is noted', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<Table items="{/T}"><columns><Column><Text text="Who"/></Column><Column><Text text="Subs"/></Column></columns><items><ColumnListItem><cells>'
+      + '<VBox><Text text="{A}"/><Input value="{N}"/><Button icon="sap-icon://edit"/></VBox>'
+      + '<List items="{SUBS}"><StandardListItem title="{TXT}"/></List></cells></ColumnListItem></items></Table>',
+    ), { T: [{ A: 'a0', N: 1, SUBS: [{ TXT: 's' }] }] }),
+  });
+  const [t] = s.tables;
+  assert.deepEqual(t.columns, [{ name: 'A', label: 'Who' }, { name: 'N', label: 'Who' }, { name: 'COL2', label: 'Subs' }]);
+  assert.deepEqual(t.rows, [{ A: 'a0', N: 1, COL2: null }]);
+  assert.deepEqual(t.editableCells, ['N']);
+  assert.match(s.unsupported.join('\n'), /^List bound to SUBS in the rows of table t1 \(main\) - a list inside a row, its entries are not described$/m);
+});
+
+test('the upper end of a range and the bound tab of a tab bar are fields', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<RangeSlider tooltip="Price" value="{/LO}" value2="{/HI}"/><DateRangeSelection tooltip="When" dateValue="{/D1}" secondDateValue="{/D2}"/><RangeSlider value="{/LO}"/>'
+      + '<IconTabBar selectedKey="{/TAB}" select=".eB([\'TAB\'])"><items><IconTabFilter key="a" text="A"><Text text="in a"/></IconTabFilter><IconTabSeparator/>'
+      + '<IconTabFilter key="b" text="B"><Input value="{/X}"/></IconTabFilter><IconTabFilter text="no key"/></items></IconTabBar><IconTabBar selectedKey="a"/>',
+    ), { LO: 1, HI: 9, D1: '2026-01-01', D2: '2026-01-31', TAB: 'a', X: 'x' }),
+  });
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label, f.kind, f.value]), [
+    ['/LO', 'Price', 'number', 1], ['/HI', 'Price (to)', 'number', 9],
+    ['/D1', 'When', 'date', '2026-01-01'], ['/D2', 'When (to)', 'date', '2026-01-31'],
+    ['/LO', 'LO', 'number', 1], ['/TAB', 'selected tab', 'choice', 'a'], ['/X', 'X', 'text', 'x'],
+  ]);
+  assert.deepEqual(byLabel(s, 'selected tab').values, [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }]);
+  assert.ok(s.texts.includes('in a'), 'the tabs\' content is still described');
+  assert.equal(byEvent(s, 'TAB').label, 'select');
+});
+
+test('what a screen shows outside fields and tables is in the texts: a computed input, static list items, tiles; an InputListItem names its control', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<Label text="Plant"/><Input editable="false" value="{/P} {/PN}" placeholder="ph" submit=".eB([\'SUB\'])"/><Input value=""/><CheckBox selected="true"/>'
+      + '<List><DisplayListItem label="City" value="{/CITY}"/><StandardListItem title="Order" description="{/NR}"/>'
+      + '<InputListItem label="Notify me"><Switch state="{/NOTIFY}"/></InputListItem></List>'
+      + '<GenericTile header="Travel" press=".eB([\'TRAVEL\'])"/><GenericTile header="Leave" press=".eB([\'LEAVE\'])"/><Title text="Last"/>',
+    ), { P: '1000', PN: 'Hamburg', CITY: 'Rome', NR: '4711', NOTIFY: true }),
+  });
+  assert.deepEqual(s.texts, ['Last', 'Plant: 1000 Hamburg', 'City: Rome', 'Order 4711', 'Travel', 'Leave']);
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label]), [['/NOTIFY', 'Notify me']]);
+  assert.deepEqual(s.actions.map((a) => a.label), ['Plant: submit', 'Travel', 'Leave']);
+});
+
+test('a repeated template is described for what does not read the row as well: fields, choices, a table and texts of its own', () => {
+  const s = buildSnapshot({
+    response: respond(view(
+      '<IconTabBar items="{/T}"><items><IconTabFilter key="{K}" visible="{= ${K} === \'b\'}"><Label text="Plant"/><Select selectedKey="{/P}"><core:Item key="1" text="One"/></Select>'
+      + '<CheckBox text="All" selected="{/ALL}"/><Input value="{N}"/><Select selectedKey="{/Q}" items="{OPTS}"><core:Item key="{KEY}" text="{TEXT}"/></Select><Text text="{/HINT}"/>'
+      + '<Table items="{/U}"><columns><Column/></columns><items><ColumnListItem><cells><Text text="{X}"/></cells></ColumnListItem></items></Table>'
+      + '<List items="{SUBS}"><StandardListItem title="{S}" press=".eB([\'SUB\'], ${S})"/></List></IconTabFilter></items></IconTabBar>',
+    ), { T: [{ K: 'a', N: 1, OPTS: [{ KEY: 'o', TEXT: 'O' }], SUBS: [{ S: 's' }] }], P: '1', Q: 'o', ALL: true, HINT: 'a hint', U: [{ X: 'x' }] }),
+  });
+  assert.deepEqual(s.fields.map((f) => [f.path, f.label, f.value, f.values]), [
+    ['/P', 'Plant', '1', [{ key: '1', text: 'One' }]], ['/ALL', 'Plant', true, undefined], ['/Q', 'Plant', 'o', undefined],
+  ]);
+  assert.deepEqual(s.tables.map((t) => [t.path, t.editableCells, t.rows]), [['/T', ['N'], [{ K: 'a', N: 1 }]], ['/U', [], [{ X: 'x' }]]]);
+  assert.deepEqual(s.texts, ['Plant: a hint']);
+  assert.deepEqual([byEvent(s, 'SUB').scope, byEvent(s, 'SUB').table], ['row', 't1']);
+  assert.deepEqual(s.unsupported, ['List bound to SUBS in the rows of table t1 (main) - a list inside a row, its entries are not described']);
+});

@@ -199,11 +199,15 @@ test('the transpile reads the sandbox and takes the package and open-abap-core a
   const filter = new RegExp(cfg.input_filter[0], 'i');
   for (const f of ['/ws/sandbox/zcl_a.clas.abap', '/ws/sandbox/zcl_a.clas.xml', '/ws/sandbox/zcl_a.clas.testclasses.abap', '/ws/sandbox/zif_b.intf.abap']) assert.ok(filter.test(f), f);
   for (const f of ['/ws/sandbox/README.md', '/ws/sandbox/package.devc.xml']) assert.ok(!filter.test(f), f);
-  for (const f of ['/ws/sandbox/zmcp_note.tabl.xml', '/ws/sandbox/zmcp_note_text.dtel.xml']) assert.ok(filter.test(f), `${f}: tables and data elements are input too`);
+  for (const f of ['/ws/sandbox/zmcp_note.tabl.xml', '/ws/sandbox/zmcp_note_text.dtel.xml', '/ws/sandbox/zmcp_status.doma.xml', '/ws/sandbox/zmcp_note_t.ttyp.xml']) {
+    assert.ok(filter.test(f), `${f}: dictionary objects are input too`);
+    assert.ok(new RegExp(fullTranspileConfig({ inputDir: 'a', outputDir: 'b', downportRel: 'c', coreRel: 'd', shimRel: 'e', setupRel: 'f' }).input_filter[0], 'i').test(f), `${f}: of a full build as well`);
+  }
 });
 
 test('tables: the sandbox\'s TABL and DTEL objects, their CREATE TABLE out of the transpiler\'s init.mjs, created at boot before the apps', () => {
   assert.deepEqual(devObjects(['zmcp_note.tabl.xml', 'zmcp_note_text.dtel.xml', 'zcl_a.clas.abap', 'ZS_X.tabl.xml']), ['zcl_a.clas', 'zmcp_note.tabl', 'zmcp_note_text.dtel', 'zs_x.tabl']);
+  assert.deepEqual(devObjects(['zmcp_status.doma.xml', 'zmcp_note_t.ttyp.xml']), ['zmcp_note_t.ttyp', 'zmcp_status.doma']);
   assert.deepEqual(devOutputFiles(['zmcp_note.tabl.mjs', 'zmcp_note_text.dtel.mjs', 'mandt.dtel.mjs'], ['zmcp_note.tabl', 'zmcp_note_text.dtel']), ['zmcp_note.tabl.mjs', 'zmcp_note_text.dtel.mjs'], 'the DDIC modules of the sandbox\'s own objects');
   const init = [
     'export async function initializeABAP() {',
@@ -257,7 +261,8 @@ test('every npm the server spawns goes through npmCommand - a bare spawn of npm 
 test('npm is run without a shell, except on Windows where the arguments are quoted for cmd.exe', () => {
   const c = npmCommand(['install', 'express@^4.21.0 || ^5.0.0']);
   if (POSIX) assert.deepEqual(c, { cmd: 'npm', args: ['install', 'express@^4.21.0 || ^5.0.0'], shell: false });
-  else assert.deepEqual(c.args, ['install', '"express@^4.21.0 || ^5.0.0"']);
+  else if (c.shell) assert.deepEqual(c.args, ['install', '"express@^4.21.0 || ^5.0.0"']);
+  else assert.deepEqual(c.args.slice(1), ['install', 'express@^4.21.0 || ^5.0.0'], 'node npm-cli.js: no shell, nothing quoted');
   /* The Windows decisions, on every platform: npm is a .cmd script there,
    * which spawn runs only through cmd.exe (and Node joins the arguments
    * with spaces into ONE command line) - so every argument carrying a
@@ -385,7 +390,14 @@ if (process.env.FAKE_NPM_MISSING && args.includes(process.env.FAKE_NPM_MISSING))
 }
 const pkgFile = path.join(process.cwd(), 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
-for (const spec of args.filter((a) => !a.startsWith('-') && a !== 'install')) {
+// what a killed npm leaves behind, and what every npm after it says
+if (fs.existsSync(path.join(process.cwd(), 'node_modules', '@abaplint', '.core-nMb3TUi7'))) {
+  console.error('npm error code ENOTEMPTY');
+  console.error('npm error ENOTEMPTY: directory not empty, rename node_modules/@abaplint/core -> node_modules/@abaplint/.core-nMb3TUi7');
+  process.exit(217);
+}
+const recorded = Object.entries(pkg.dependencies || {}).filter(([n]) => !fs.existsSync(path.join(process.cwd(), 'node_modules', n))).map(([n, v]) => n + '@' + v);
+for (const spec of [...recorded, ...args.filter((a) => !a.startsWith('-') && a !== 'install')]) {
   const at = spec.lastIndexOf('@');
   const name = spec.slice(0, at);
   let version = spec.slice(at + 1);
@@ -465,6 +477,28 @@ test('the install: exact versions, --ignore-scripts, a lockfile, and nothing twi
   const both = await Promise.all([ensureRuntime({ version: '1.145.0', meta: META_145 }), ensureRuntime({ version: '1.145.0', meta: META_145, withLint: false })]);
   assert.ok(both.every((r) => r.ok));
   assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 3, 'the second caller found the directory complete');
+}));
+
+/* A build or a lint cancelled while npm replaced a package of an installed
+ * release: npm never recovers from its own half-made renames, so every build
+ * after that failed with ENOTEMPTY until the directory was deleted by hand. */
+test('an npm install killed half way is made good by the next one', { skip: !POSIX && 'a POSIX npm stand-in' }, withWorkspace(async (t, { ws }) => {
+  const bin = path.join(ws, 'bin');
+  const log = path.join(ws, 'npm.log');
+  fakeNpm(bin, log);
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  const dir = runtimeDir('1.145.0');
+  assert.equal((await ensureRuntime({ version: '1.145.0', meta: META_145 })).ok, true);
+  fs.mkdirSync(path.join(dir, 'node_modules', '@abaplint', '.core-nMb3TUi7'));
+  fs.rmSync(path.join(dir, 'node_modules', '@abaplint', 'core'), { recursive: true });
+  fs.rmSync(path.join(dir, RUNTIME_MARKER));
+  const lines = [];
+  const res = await ensureRuntime({ version: '1.145.0', meta: META_145, onLine: (l) => lines.push(l) });
+  assert.equal(res.ok, true, res.reason);
+  assert.ok(lines.some((l) => /half replaced - removing it and installing again/.test(l)), lines.join('\n'));
+  assert.ok(fs.existsSync(path.join(dir, 'node_modules', '@abap2ui5', 'node-runtime', 'output', 'init.mjs')), 'the packages it did not ask for by name are back too');
+  assert.ok(fs.existsSync(path.join(dir, RUNTIME_MARKER)));
+  assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 3, 'one retry, no more');
 }));
 
 /* npm reads a PROJECT .npmrc from the directory it runs in (the nearest

@@ -27,7 +27,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { deployFolder, buildBackend, startBackend, stopBackend, backendBaseUrl, backendGeneration } from '../lib/runtime.mjs';
+import { deployFolder, buildBackend, startBackend, stopBackend, backendBaseUrl, backendGeneration, buildStanding } from '../lib/runtime.mjs';
 import { createAppClient } from '../lib/appclient.mjs';
 import { runFlow, parseFlow, flowFiles, flowsDirOf, FLOW_SUFFIX } from '../lib/flow.mjs';
 import { startParams } from '../lib/args.mjs';
@@ -40,7 +40,11 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
-    else if (a === '--flows') out.flows = argv[++i] || null;
+    else if (a === '--flows') {
+      // an empty one fell back to the project's own folder without a word
+      out.flows = argv[++i];
+      if (!out.flows || out.flows.startsWith('--')) throw new Error('--flows needs a folder');
+    }
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out.paths.push(a);
@@ -64,6 +68,33 @@ export function reportLines(results) {
     }
   }
   return lines;
+}
+
+/**
+ * Replay the files through `client`. A flow of a class the build does not
+ * hold - the folder that has it is not among the paths - says so, as
+ * flow_run does; started anyway, it was an HTTP 500 with the framework's
+ * exception chain.
+ */
+export async function replay(files, client, { paths = [], standing = buildStanding } = {}) {
+  const results = [];
+  for (const file of files) {
+    let flow;
+    try {
+      flow = parseFlow(fs.readFileSync(file, 'utf8'), file);
+    } catch (e) {
+      results.push({ file, ok: false, error: e.message });
+      continue;
+    }
+    const head = { file, ...(flow.name ? { name: flow.name } : {}) };
+    const stand = standing(flow.app);
+    if (stand && stand.state !== 'changed') {
+      results.push({ ...head, app: flow.app, ok: false, error: `${stand.message}; ${TOOL} deploys the folders it is given: ${paths.join(' ')}` });
+      continue;
+    }
+    results.push({ ...head, ...(await runFlow(client, flow, { query: startParams(flow.params) })) });
+  }
+  return results;
 }
 
 async function main(argv) {
@@ -91,20 +122,11 @@ async function main(argv) {
     return 2;
   }
   say(`${TOOL}: built; replaying ${files.length} flow(s) from ${dir}`);
-  const results = [];
+  let results = [];
   try {
     await startBackend();
     const client = createAppClient({ baseUrl: backendBaseUrl(), generation: backendGeneration });
-    for (const file of files) {
-      let flow;
-      try {
-        flow = parseFlow(fs.readFileSync(file, 'utf8'), file);
-      } catch (e) {
-        results.push({ file, ok: false, error: e.message });
-        continue;
-      }
-      results.push({ file, ...(flow.name ? { name: flow.name } : {}), ...(await runFlow(client, flow, { query: startParams(flow.params) })) });
-    }
+    results = await replay(files, client, { paths: opts.paths });
   } finally {
     await stopBackend().catch(() => {});
   }

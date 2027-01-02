@@ -10,7 +10,8 @@ import { CORPUS_DIRS, resolveLintConfig, viewCheckCandidates, SERVER_ROOT } from
 import { sliceCatalogue } from '../lib/pitfalls.mjs';
 import { sliceGuide, guideChapters } from '../lib/guide.mjs';
 import { parseApi, searchApi, apiSummary, byNameMatch, splitByName } from '../lib/api.mjs';
-import { searchDocs, slicePage, headingText, markdownLinks } from '../lib/docs.mjs';
+import { searchDocs, closestDocs, slicePage, headingText, markdownLinks } from '../lib/docs.mjs';
+import { searchTerms } from '../lib/query.mjs';
 import { parseSizes } from '../lib/screenshot.mjs';
 import { oneOf, boundedInt, stringArray, checkStringArgs, startParams } from '../lib/args.mjs';
 import { readCached } from '../lib/cache.mjs';
@@ -1411,6 +1412,69 @@ test('docs are ranked title over heading over body, terms AND-ed', () => {
   assert.deepEqual(searchDocs({ query: '', pages: DOC_PAGES }), []);
 });
 
+/* A question, a plural and a call pasted out of a class each carry a word no
+ * document has as it stands, and every search AND-s its words: "popups" found
+ * none of the popup samples, `client->popup_destroy( )` no method. */
+test('searchTerms reads a question, a plural and pasted code as what they ask for', () => {
+  const t = (q, o) => searchTerms(q, o);
+  assert.deepEqual(t('How do I show a popup?'), ['show', 'popup']);
+  assert.deepEqual(t('popups with tables and rows'), ['popup', 'table', 'row']);
+  assert.deepEqual(t('press status analysis params_s'), ['press', 'status', 'analysis', 'params_s'], 'not every s is a plural');
+  assert.deepEqual(t('client->popup_destroy( )'), ['popup_destroy']);
+  assert.deepEqual(t('me->client->get( )-event'), ['get', 'event']);
+  assert.deepEqual(t('z2ui5_if_client~view_display'), ['view_display']);
+  assert.deepEqual(t('client->cs_event-popup_close'), ['cs_event-popup_close']);
+  assert.deepEqual(t('"value help"'), ['value', 'help']);
+  assert.deepEqual(t('sap/m/Dialog', { controls: true }), ['sap.m.dialog']);
+  assert.deepEqual(t('sap/m/Dialog'), ['sap/m/dialog'], 'a path stays one where the text writes paths');
+  // nothing but filler, or nothing but signs: searched as typed, never as "everything"
+  assert.deepEqual(t('a'), ['a']);
+  assert.deepEqual(t('***'), ['***']);
+  assert.deepEqual(t('  '), []);
+});
+
+test('the searches take a query as it is asked', () => {
+  const cat = { samples: [
+    { class: 'z2ui5_cl_a', title: 'Dialog', keywords: ['popup', 'sap.m.Dialog'], file: 'src/a.clas.abap' },
+    { class: 'z2ui5_cl_b', title: 'Table', keywords: ['sort'], file: 'src/b.clas.abap' },
+  ] };
+  const q = (query) => searchExamples({ query, repo: 'samples', rawCatalogue: cat }).map((e) => e.cls);
+  for (const query of ['popups', 'how do I build a popup?', 'sap/m/Dialog']) assert.deepEqual(q(query), ['Z2UI5_CL_A'], query);
+  assert.deepEqual(q('how to sort tables'), ['Z2UI5_CL_B']);
+  const api = parseApi('INTERFACE z2ui5_if_client\n  PUBLIC.\n\n  "! Close the popup.\n  METHODS popup_destroy.\n\nENDINTERFACE.\n');
+  for (const query of ['client->popup_destroy( )', 'popup_destroy()', 'how to close popups']) {
+    assert.deepEqual(searchApi(api, query).methods.map((m) => m.name), ['popup_destroy'], query);
+  }
+});
+
+/* Pages that carry every word of a question somewhere tie on rank, and the
+ * tie went by path: "navigation between apps" answered ten pages of
+ * advanced/ and configuration/ before the navigation chapter. */
+test('of the docs pages with every term, the one about them comes first', () => {
+  const pages = [
+    { path: 'advanced/agents', text: '# Agents\n\nNavigation between two apps, in passing. Install it.\n' },
+    { path: 'advanced/long', text: `# Long\n\n${'## Part\n\nnavigation between apps\n\n'.repeat(3)}${'## Other\n\nnothing\n\n'.repeat(9)}` },
+    { path: 'configuration/installation', text: '# Deployment Scenarios\n\nWhat to pull.\n' },
+    { path: 'cookbook/navigation/inner_app', text: '# Navigation\n\nHow it works between your apps.\n\n## Call\n\nx\n' },
+    { path: 'resources/http', text: '# HTTP\n\n## Installation\n\nSteps.\n' },
+  ];
+  assert.deepEqual(searchDocs({ query: 'navigation between apps', pages }).map((h) => h.path),
+    ['cookbook/navigation/inner_app', 'advanced/agents', 'advanced/long'],
+    'the title first, then the page the words are more of - not the longest');
+  assert.deepEqual(searchDocs({ query: 'install', pages }).map((h) => h.path),
+    ['configuration/installation', 'resources/http', 'advanced/agents'], 'the file name counts as a title');
+});
+
+/* One word the documents do not use took the others down with it. */
+test('a docs query no page carries whole answers the pages that carry the most of it', () => {
+  const near = closestDocs('value help suggestion hilfe', DOC_PAGES);
+  assert.equal(near.entries[0].path, 'advanced/linter');
+  assert.deepEqual(near.entries[0].matchedTerms, ['value', 'help', 'suggestion']);
+  assert.deepEqual(near.entries.slice(1).map((e) => e.path), ['cookbook/value_help', 'get_started/setup'], 'then those with fewer');
+  assert.deepEqual(near.absent, ['hilfe']);
+  assert.equal(closestDocs('suchhilfe', DOC_PAGES), null);
+});
+
 test('a docs hit carries the published URL pair and a quoting snippet', () => {
   const [hit] = searchDocs({ query: 'f4 dialog', pages: DOC_PAGES });
   assert.equal(hit.path, 'cookbook/value_help');
@@ -2147,6 +2211,7 @@ test('validate_view falls back to the property gate when the render gate cannot 
   assert.deepEqual(calls, ['render', 'properties']);
   assert.deepEqual(res.result.findings, [{ type: 'unknown-icon' }], 'the property findings survive');
   assert.equal(res.renderSkipped, 'browserType.launch: Target page, context or browser has been closed');
+  // eslint-disable-next-line no-control-regex
   assert.ok(!/\u001b/.test(res.renderSkipped), 'no terminal colour codes');
   assert.match(renderSkippedNote(res.renderSkipped), /property findings only/);
   assert.ok(renderFailureReason(new Error('y'.repeat(1000))).length <= 300);
@@ -2435,7 +2500,7 @@ test('headingText is the heading regex: same lines, same text', () => {
     }
     const page = `${s}\n${toks[rnd(toks.length)]}\n# t`;
     // slicePage hands the title to plain(): links, * and ` dropped, blanks folded
-    const old = (page.match(/^#\s+(.+?)\s*$/m) || [, ''])[1].trim().replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+    const old = (page.match(/^#\s+(.+?)\s*$/m) || [null, ''])[1].trim().replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
     assert.equal(slicePage(page).title, old, JSON.stringify(page));
   }
 });

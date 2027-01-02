@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TOOL_NAMES } from '../lib/tools.mjs';
 import { SYSTEM_TOOL_NAMES, SYSTEM_WRITE_TOOL_NAMES } from '../lib/system-tools.mjs';
 import { ANSWER_BUDGET, IMAGE_BUDGET } from '../lib/budget.mjs';
@@ -50,7 +50,10 @@ test('server.mjs registers ONE tools/call handler, and it is guardAnswer around 
 
 /** The server under the probe, over stdio. */
 function probedServer(env, cwd) {
-  const p = spawn(process.execPath, ['--import', path.join(ROOT, 'test', 'helpers', 'guard-probe.mjs'), path.join(ROOT, 'server.mjs')], {
+  /* --import takes a module specifier, not a path: an absolute Windows path
+   * (D:\...) is read as a URL of the scheme "d:" and the server never starts */
+  const probe = pathToFileURL(path.join(ROOT, 'test', 'helpers', 'guard-probe.mjs')).href;
+  const p = spawn(process.execPath, ['--import', probe, path.join(ROOT, 'server.mjs')], {
     stdio: ['pipe', 'pipe', 'ignore'], env, cwd,
   });
   let buf = '';
@@ -83,7 +86,10 @@ function probedServer(env, cwd) {
     });
     p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: mine, method, params })}\n`);
   });
-  return { rpc, close: () => p.kill() };
+  /* Resolves once the process is gone: its working directory is the sweep's
+   * temp directory, which Windows does not remove under a live process. */
+  const gone = new Promise((resolve) => { p.once('exit', resolve); });
+  return { rpc, close: () => (p.kill(), gone) };
 }
 
 /** Every block of a tools/call answer within its budget, the mark there. */
@@ -141,8 +147,8 @@ async function sweep(names, extra) {
     assertGuarded('an unknown argument (the throw path)', await srv.rpc('tools/call', { name: listed[0], arguments: { no_such_argument: 1 } }));
     assertGuarded('a huge unknown argument name', await srv.rpc('tools/call', { name: listed[0], arguments: { ['x'.repeat(200_000)]: 1 } }));
   } finally {
-    srv.close();
-    fs.rmSync(ws, { recursive: true, force: true });
+    await srv.close();
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
@@ -179,7 +185,7 @@ test('the knowledge tools over the real checkouts answer through guardAnswer wit
       assertGuarded(`${name} ${JSON.stringify(args)}`, await srv.rpc('tools/call', { name, arguments: args }));
     }
   } finally {
-    srv.close();
-    fs.rmSync(ws, { recursive: true, force: true });
+    await srv.close();
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
   }
 });

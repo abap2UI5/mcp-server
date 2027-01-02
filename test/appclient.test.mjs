@@ -988,7 +988,7 @@ test('sap-contextid: kept from the last response that carried it, sent with ever
   let s = await c.start('z_t');
   s = await c.act(s.session, { event: 'CHECK' });
   s = await c.act(s.session, { event: 'CHECK' });
-  s = await c.act(s.session, { event: 'CHECK' });
+  await c.act(s.session, { event: 'CHECK' });
   assert.deepEqual(be.posts.map((p) => p.headers['sap-contextid']), [undefined, 'SID:ANON:1', 'SID:ANON:1', 'SID:ANON:2'],
     'none before one was handed out, the first kept through a response without it, the newer one (any header case) after');
   assert.ok(be.posts.every((p) => p.headers['sap-contextid-accept'] === 'header'), 'every POST asks for the id in a header');
@@ -1465,4 +1465,97 @@ test('start: the start parameters follow the location\'s own query in SEARCH', a
   await assert.rejects(client.start('zcl_app'), /did not answer/);
   assert.equal(seen[0].SEARCH, '?app_start=zcl_app&source=demo');
   assert.equal(seen[1].SEARCH, '?app_start=zcl_app', 'none given: the location as it is');
+});
+
+test('a cell is written to the property it is bound to: a second column of the same one, a structure in the row, a second table of the same rows', async () => {
+  const app = fakeApp(page(
+    '<List items="{/T}"><StandardListItem title="{A}"/></List>'
+    + '<Table items="{/T}"><columns><Column/><Column/><Column/></columns><items><ColumnListItem><cells>'
+    + '<Text text="{QTY}"/><Input value="{QTY}"/><Input value="{ADR/CITY}"/></cells></ColumnListItem></items></Table>'
+    + '<Button text="Go" press=".eB([\'GO\'])"/>',
+  ), { T: [{ A: 'a0', QTY: 1, ADR: { CITY: 'Rome' } }, { A: 'a1', QTY: 2, ADR: { CITY: 'Oslo' } }] });
+  const s = await app.client.start('z_t');
+  assert.deepEqual(s.tables[1].editableCells, ['QTY_2', 'ADR/CITY']);
+  // named by the path both tables have: the one the column can be edited in
+  await app.client.act(s.session, { event: 'GO', values: { '/T/1/QTY_2': 5, 't2/0/ADR/CITY': 'Bonn' } });
+  assert.deepEqual(app.bodies[1].MODEL, { T: { __delta: { 1: { QTY: 5 }, 0: { ADR: { CITY: 'Bonn' } } } } });
+});
+
+test('a control that repeats a template per row - tiles in a FlexBox - is operated by row; a list inside a row asks for its entry', async () => {
+  const app = fakeApp(page(
+    '<FlexBox items="{/T}"><GenericTile header="{A}" press=".eB([\'TILE\'], ${B})"/></FlexBox>'
+    + '<Table items="{/T}"><columns><Column/><Column/></columns><items><ColumnListItem><cells><Text text="{A}"/>'
+    + '<List items="{SUBS}"><StandardListItem title="{TXT}" type="Active" press=".eB([\'SUB\'], ${TXT}, ${$source>/title})"/></List></cells></ColumnListItem></items></Table>',
+  ), { T: [{ A: 'a0', B: 'b0', TXT: 'outer', SUBS: [{ TXT: 's0' }] }, { A: 'a1', B: 'b1', TXT: 'outer', SUBS: [] }] });
+  const s = await app.client.start('z_t');
+  await rejects(app.client.act(s.session, { event: 'TILE' }), /is a row action of table t1 \(2 rows\) - pass `row` \(0-1\)/);
+  const two = await app.client.act(s.session, { event: 'TILE', row: 1 });
+  assert.deepEqual(app.bodies[1].S_FRONT.T_EVENT_ARG, ['b1']);
+  await rejects(app.client.act(two.session, { event: 'SUB', row: 0 }), /argument 0 of SUB \(\$row:TXT\) reads an entry of the list SUBS inside the row, which `row` does not name - pass its value in args\[0\]/);
+  await rejects(app.client.act(two.session, { event: 'SUB', row: 0, args: ['s0'] }), /argument 1 of SUB/);
+  assert.equal(app.bodies.length, 2, 'the outer row\'s TXT was not sent for it');
+  await app.client.act(two.session, { event: 'SUB', args: ['s0', 's0'] });
+  assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['s0', 's0']);
+});
+
+test('a number a double cannot hold is sent as it was written', async () => {
+  const sent = async (key, value) => {
+    const app = fakeApp(page('<Input value="{/N}"/><Table items="{/T}"><columns><Column/></columns><items><ColumnListItem><cells><Input value="{Q}"/></cells></ColumnListItem></items></Table>'
+      + '<Button text="Go" press=".eB([\'GO\'])"/>'), { N: 12, T: [{ Q: 1 }] });
+    await app.client.act((await app.client.start('z_t')).session, { event: 'GO', values: { [key]: value } });
+    return app.bodies[1].MODEL;
+  };
+  for (const [value, want] of [
+    ['9007199254740995', '9007199254740995'], ['-9007199254740995', '-9007199254740995'], ['0.12345678901234567', '0.12345678901234567'],
+    // what round-trips stays a number, whatever its zeros look like
+    ['9007199254740991', 9007199254740991], ['012.50', 12.5], ['0.0000001', 1e-7], ['1000000000000000000000000', 1e24], ['0.00', 0], [7.25, 7.25],
+  ]) assert.deepEqual(await sent('N', value), { N: want }, String(value));
+  assert.deepEqual(await sent('t1/0/Q', '12345678901234567.89'), { T: { __delta: { 0: { Q: '12345678901234567.89' } } } });
+});
+
+test('a repeated template keeps what does not read the row: its field is filled once, its action fires without `row`', async () => {
+  const app = fakeApp(page(
+    '<FlexBox items="{/T}"><VBox><Text text="{A}"/><Input value="{/NOTE}" submit=".eB([\'NOTE\'], ${/NOTE})"/><Button text="New" press=".eB([\'NEW\'], ${$source>/text})"/>'
+    + '<Button text="{A}" press=".eB([\'OPEN\'], ${$source>/text})"/></VBox></FlexBox>',
+  ), { T: [{ A: 'a0' }, { A: 'a1' }], NOTE: '' });
+  const s = await app.client.start('z_t');
+  assert.deepEqual(s.fields.map((f) => f.path), ['/NOTE'], 'once, not per row');
+  const n = await app.client.act(s.session, { event: 'NOTE', values: { NOTE: 'x' } });
+  assert.deepEqual([app.bodies[1].MODEL, app.bodies[1].S_FRONT.T_EVENT_ARG], [{ NOTE: 'x' }, ['x']]);
+  const m = await app.client.act(n.session, { event: 'NEW' });
+  assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['New'], 'the same text in every row');
+  await rejects(app.client.act(m.session, { event: 'OPEN' }), /pass `row` \(0-1\)/);
+  await app.client.act(m.session, { event: 'OPEN', row: 1 });
+  assert.deepEqual(app.bodies[3].S_FRONT.T_EVENT_ARG, ['a1']);
+});
+
+test('a row action whose enabled or visible reads the row is refused in the rows it is off in, and only there', async () => {
+  const app = fakeApp(page(
+    '<Table items="{/T}"><columns><Column/><Column/></columns><items><ColumnListItem><cells><CheckBox selected="{OK}"/><HBox>'
+    + '<Button text="Del" enabled="{= ${S} === \'A\'}" press=".eB([\'DEL\'], ${K})"/><Button text="Ok" enabled="{OK}" press=".eB([\'OK\'], ${K})"/>'
+    + '<Button text="Lock" visible="{= !${L}}" press=".eB([\'TURN\'], ${K}, \'X\')"/><HBox visible="{L}"><Button text="Unlock" press=".eB([\'TURN\'], ${K}, \'\')"/></HBox>'
+    + '<Button text="Never" enabled="{NO}" press=".eB([\'NEVER\'], ${K})"/><Button text="All" press=".eB([\'ALL\'], ${K})"/>'
+    + '</HBox></cells></ColumnListItem></items></Table>'
+    + '<FlexBox items="{/T}"><GenericTile header="Tile" visible="{L}" press=".eB([\'TILE\'], ${K})"/></FlexBox>',
+  ), { T: [{ K: 'k0', S: 'A', OK: false, L: false, NO: false }, { K: 'k1', S: 'B', OK: true, L: true, NO: false }, { K: 'k2', S: 'A', OK: true, L: false, NO: false }] });
+  let s = await app.client.start('z_t');
+  assert.deepEqual(s.actions.map((a) => [a.label, a.enabled, a.enabledRows]), [
+    ['Del', true, [0, 2]], ['Ok', true, [1, 2]], ['Lock', true, [0, 2]], ['Unlock', true, [1]], ['Never', false, undefined], ['All', true, undefined], ['Tile', true, [1]],
+  ]);
+  await rejects(app.client.act(s.session, { event: 'DEL', row: 1 }), /^action a1 \(Del\) is disabled in row 1 of table t1 - it can be fired in row 0, 2$/);
+  await rejects(app.client.act(s.session, { event: 'a3', row: 1 }), /^action a3 \(Lock\) is not shown in row 1 of table t1 - it can be fired in row 0, 2$/);
+  await rejects(app.client.act(s.session, { event: 'TILE', row: 0 }), /^action a7 \(Tile\) is not shown in row 0 of table t2 - it can be fired in row 1$/);
+  await rejects(app.client.act(s.session, { event: 'NEVER', row: 0 }), /^action a5 \(Never\) is disabled - allowed events: /);
+  await rejects(app.client.act(s.session, { event: 'DEL', row: 3 }), /row 3 does not exist/);
+  await rejects(app.client.act(s.session, { event: 'OK', row: 2, values: { 't1/2/OK': false } }), /is disabled in row 2 of table t1 once the values are filled - it can be fired in row 1$/);
+  assert.equal(app.bodies.length, 1, 'refusals send nothing');
+  const fire = async (act) => {
+    s = await app.client.act(s.session, act);
+    return app.bodies.at(-1).S_FRONT.T_EVENT_ARG;
+  };
+  assert.deepEqual(await fire({ event: 'DEL', row: 2 }), ['k2']);
+  assert.deepEqual(await fire({ event: 'TILE', row: 1 }), ['k1']);
+  // one event, two buttons that take turns: the one the row has
+  assert.deepEqual(await fire({ event: 'TURN', row: 0 }), ['k0', 'X']);
+  assert.deepEqual(await fire({ event: 'TURN', row: 1 }), ['k1', '']);
 });

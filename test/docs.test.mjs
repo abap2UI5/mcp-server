@@ -1,5 +1,5 @@
 // Statements the documents make about the code, held to the code: the files
-// a release ships, the timeouts and their defaults, the order the popups
+// a release ships, the timeouts and their defaults, the order ui-toolkit
 // checkout is looked for in. Each was written once, by hand, and drifted
 // while the code moved on - a document an agent or a maintainer acts on is
 // as wrong as a bug when it disagrees.
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TIMEOUT_DEFAULTS } from '../lib/spawn.mjs';
-import { resolvePopups } from '../lib/migrate.mjs';
+import { resolveUiKit, UI_KIT_PROBE } from '../lib/migrate.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -45,31 +45,31 @@ test('the README and server.json name every child timeout with its default', () 
   }
 });
 
-test('the documents give the popups lookup in the order resolvePopups takes it', () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-popups-order-'));
+test('the documents give the ui-toolkit lookup in the order resolveUiKit takes it', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-ui-kit-order-'));
   try {
     const gui = path.join(base, 'abap-cloud-gui');
-    const cands = { '.deps/popups': path.join(gui, '.deps', 'popups'), '../popups': path.join(base, 'popups'), 'build/popups': path.join(gui, 'build', 'popups') };
+    const cands = { '.deps/ui-kit': path.join(gui, '.deps', 'ui-kit'), '../ui-toolkit': path.join(base, 'ui-toolkit') };
     for (const dir of Object.values(cands)) {
-      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'src', 'z2ui5_cl_popup_to_select.clas.abap'), '');
+      fs.mkdirSync(path.dirname(path.join(dir, UI_KIT_PROBE)), { recursive: true });
+      fs.writeFileSync(path.join(dir, UI_KIT_PROBE), '');
     }
     // the order the code takes them in: remove the winner, ask again
     const order = [];
     for (let left = Object.keys(cands).length; left > 0; left -= 1) {
-      const won = resolvePopups(gui, {});
+      const won = resolveUiKit(gui, {});
       const name = Object.keys(cands).find((k) => path.resolve(cands[k]) === won);
       order.push(name);
       fs.rmSync(cands[name], { recursive: true });
     }
-    assert.deepEqual(order, ['.deps/popups', '../popups', 'build/popups'], 'resolvePopups changed - update the documents below and this list');
+    assert.deepEqual(order, ['.deps/ui-kit', '../ui-toolkit'], 'resolveUiKit changed - update the documents below and this list');
     const said = (text) => order.map((n) => text.indexOf(n));
     for (const [file, text] of [
-      ['README.md', /at `POPUPS_HOME`(.*?)in that order/.exec(flat('README.md'))?.[1]],
-      ['AGENTS.md', /\(`POPUPS_HOME`(.*?)`resolvePopups`\)/.exec(flat('AGENTS.md'))?.[1]],
-      ['server.json', JSON.parse(read('server.json')).packages[0].environmentVariables.find((v) => v.name === 'POPUPS_HOME')?.description],
+      ['README.md', /at `UI_KIT_HOME`(.*?)in that order/.exec(flat('README.md'))?.[1]],
+      ['docs/agents/siblings.md', /\(`UI_KIT_HOME`(.*?)`resolveUiKit`\)/.exec(flat('docs/agents/siblings.md'))?.[1]],
+      ['server.json', JSON.parse(read('server.json')).packages[0].environmentVariables.find((v) => v.name === 'UI_KIT_HOME')?.description],
     ]) {
-      assert.ok(text, `${file} names where the popups are looked for`);
+      assert.ok(text, `${file} names where ui-toolkit is looked for`);
       const at = said(text);
       assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `${file} gives ${order.join(', ')} out of order: ${text}`);
     }

@@ -141,8 +141,12 @@ so far, all additive:
 | Added | What |
 | --- | --- |
 | `tables[].control` `sap.m.SelectDialog`, `sap.m.TableSelectDialog` | selection dialogs are tables; their `confirm` is a row action (the pick, see [the pick](#the-pick-a-selection-dialogs-confirm)) |
+| `actions[].enabledRows` | optional, on a row action that is off or hidden in some rows |
 | `messages[].source` `popover`, `messageview` | the items of a `sap.m.MessagePopover` / `sap.m.MessageView` |
 | `messages[].subtitle`, `messages[].description` | optional, on those items |
+| `tables[].control` any other control with a bound aggregation | a FlexBox of tiles, a Carousel, an IconTabBar, Breadcrumbs (see [tables](#tables)); the wires of its template are row actions |
+| `fields[]` of a tab bar's `selectedKey` and of a range's upper end | see [fields](#fields) |
+| `tables[].columns` of a layout cell | an HBox or a VBox as a table cell: the bound controls inside it, where it was one `COL<n>` without a value |
 
 ### fields
 
@@ -154,7 +158,7 @@ path:
 | `id` | `f<n>` |
 | `path` | the binding path as in the view (`/S_SCREEN/NAME`) |
 | `name` | the path as an ABAP-ish name: segments joined with `-` (`S_SCREEN-NAME`); a leading `XX` segment (the old two-way prefix) is dropped |
-| `label` | first of: a `Label` whose `labelFor` is the control's id; the form label — in a SimpleForm (or any container) the closest preceding `Label`, in a `form:FormElement` its `label`; the control's own `text` (CheckBox, RadioButton, ToggleButton); `placeholder`; `tooltip`; `ariaLabel`; `title`; else `name`. When one form label precedes several fields, the second and later ones get ` (<placeholder>)` appended |
+| `label` | first of: a `Label` whose `labelFor` is the control's id; the form label — in a SimpleForm (or any container) the closest preceding `Label`, in a `form:FormElement` or an `InputListItem` its `label`; the control's own `text` (CheckBox, RadioButton, ToggleButton); `placeholder`; `tooltip`; `ariaLabel`; `title`; else `name`. When one form label precedes several fields, the second and later ones get ` (<placeholder>)` appended |
 | `control` | the full UI5 name (`sap.m.Input`) |
 | `kind` | from the control (table below); a model type in the binding (`type: 'sap.ui.model.type.Integer'`) refines it to `number`/`date`/`time`/`datetime`/`boolean` |
 | `value` | the model value at `path` (typed as the model holds it), `null` when absent |
@@ -179,13 +183,20 @@ path:
 | `sap.m.ComboBox` | `selectedKey` (or `value`) | `choice` |
 | `sap.m.MultiComboBox` | `selectedKeys` | `multichoice` |
 | `sap.m.RadioButtonGroup` | `selectedIndex` | `choice` (keys are indexes) |
+| `sap.m.IconTabBar`, `IconTabHeader` | `selectedKey` | `choice` (labelled `selected tab`; its tabs are described as the screen's content all the same) |
+
+The upper end of a range is a field of its own, `<label> (to)`: `value2` of a
+`RangeSlider`, `secondDateValue` of a `DateRangeSelection`. Pressing a tab
+writes its key before `select` fires, so an act that presses one fills the
+field and fires the event.
 
 With the linter's UI5 metadata (`@abap2ui5/linter/properties`,
 `loadSnapshot()`) a control missing from the table inherits the entry of its
 nearest mapped ancestor (anything below `sap.m.InputBase` is a `text` field).
 Implementations without that metadata use the table alone.
 
-Not fields: controls inside a table template (they are `editableCells`),
+Not fields: controls inside a table's row template (they are `editableCells`;
+in the template of any other control only those that read the row),
 values bound to a named model (`{device>/…}`, or `{path: '/…', model:
 'device'}` - the object syntax's `model` key names the model too), to a
 relative path outside a table (an element binding), or to a
@@ -201,11 +212,12 @@ One per abap2UI5 event wire in a visible control's attribute —
 | `id` | `a<n>` |
 | `event` | the first element of the event array |
 | `args` | the further arguments, in order: static ones as their value (string, number, boolean), dynamic ones as a descriptor string (below) |
-| `label` | Page `navButtonPress` → `Back`; a wire on a field → `<field label>: <trigger>`; else the control's literal `text`, `title`, `tooltip`, `headerText`, `ariaLabel`, else the icon name, else `row <trigger> (<type>)` in a row template, else the trigger |
+| `label` | Page `navButtonPress` → `Back`; a wire on a field → `<field label>: <trigger>`; else the control's literal `text`, `title`, `header`, `tooltip`, `headerText`, `ariaLabel`, else the icon name, else `row <trigger> (<type>)` in a row template, else the trigger |
 | `control` | the control the wire sits on |
 | `trigger` | the UI5 event (`press`, `change`, `valueHelpRequest`, `selectionChange`, …) |
-| `enabled` | the control's `enabled` (literal, bound, expression) |
-| `scope` | `row` when the wire sits in a table's row template (`items`/`rows` template, `rowActionTemplate`, `rowSettingsTemplate`) or is a row event on the table itself (`itemPress`, `selectionChange`, `rowSelectionChange`, `cellClick`, `rowPress`, `delete`, `beforeOpenContextMenu`, and a selection dialog's `confirm`); else `screen` |
+| `enabled` | the control's `enabled` (literal, bound, expression); one that reads the row is `false` only when it is off in every row |
+| `enabledRows` | *(extension)* a row action whose `enabled` or `visible` (its own, or that of a control around it in the template) reads the row: the indexes of the rows in `rows` it can be fired in. Absent when that is all of them, and when `enabled` is `false` |
+| `scope` | `row` when the wire sits in a table's row template (`items`/`rows` template, `rowActionTemplate`, `rowSettingsTemplate`, the template of any other bound aggregation) or is a row event on the table itself (`itemPress`, `selectionChange`, `rowSelectionChange`, `cellClick`, `rowPress`, `delete`, `beforeOpenContextMenu`, and a selection dialog's `confirm`); else `screen` |
 | `table` | the table id, only when `scope` is `row` |
 | `layer` | the layer of the control |
 
@@ -263,6 +275,22 @@ default-model path:
 
 Keys in this order; `selectionField` (last) only when it applies.
 
+**Any other control that repeats a template** - a FlexBox or a GridContainer
+of tiles, a Carousel, an IconTabBar, Breadcrumbs, a PlanningCalendar: an
+aggregation bound to a table of the model, with a template - is a table too
+(`selectionMode` `None` unless it is a list). Its columns are the template's
+own bound properties (label = the property name) and the bound controls inside
+it (label = the literal `Label` in front of one, else the property name), each
+property once; an input among them is an editable cell. What in the template does not
+read the row - an input bound to `/NOTE`, a table of its own, a fixed text -
+is described once, as outside a template. Its own events stay screen actions.
+
+**A cell that is a layout** (an HBox, a VBox) gives one column per bound
+control inside it, all under the cell's header. **A list inside a row** is
+named in `unsupported`, its entries are not described; its wires are row
+actions whose `$row:` and `$source:` arguments must be passed in `args` - they
+read the inner entry, which `row` does not name.
+
 A table is the rows its model holds. `MODEL.__WINDOW` - the window state a
 backend of abap2UI5 1.149.0 to 1.152.0 sent for a table bound with
 `window_bind_tab( )`, which left the framework after 1.152.0 - is a model
@@ -317,7 +345,11 @@ Up to 30 distinct strings for context: visible `Text`, `Title`,
 `ObjectStatus`, `ObjectAttribute`, `ObjectIdentifier`, `ObjectNumber`,
 `ObjectHeader`, `FormattedText` (tags stripped), `ExpandableText`,
 `GenericTag`, `core:Title`, `IllustratedMessage` outside tables, resolved
-against the model. A text that follows a form label is `"<label>: <text>"`.
+against the model. After them, while there is room: a static list's
+`StandardListItem`, `ObjectListItem` and `DisplayListItem` (`"<label>:
+<value>"`), `GenericTile`, `NumericContent`, `ProgressIndicator`
+(`displayValue`), and the value of an input that is no field because it is
+fixed or computed (`{/A} {/B}`). A text that follows a form label is `"<label>: <text>"`.
 The title and table labels are not repeated. Each at most 200 characters.
 
 ### unsupported
@@ -397,6 +429,9 @@ The current state from the last response kept — no roundtrip.
      button with `enabled="{/OPEN}"`, `OPEN` set to `false` in the same
      act): the browser cannot press it then. A refused act sends nothing
      and leaves the values unapplied.
+   - A `row` in which a row action is disabled or not shown → error naming the
+     rows it can be fired in. Of two row actions of one table with the same
+     event name, the one that is on in that row is fired.
    - A row action whose arguments read the row needs `row` (0-based, within
      `rowCount`; a non-negative integer - a number or a string of digits,
      anything else is refused); a `$parameters`/`$expr` argument the row does not fill (see
@@ -589,12 +624,12 @@ maps to ONE `app_act` (`cardSubmitToAct(snapshot, payload)` in
 | Submitted | app_act argument |
 | --- | --- |
 | `data.session` | `session` (the snapshot's when absent) |
-| `data.event` | `event` (the event name: the first enabled action of that name, the row action when `row` is given) |
+| `data.event` | `event` (the event name: the first enabled action of that name, the row action when `row` is given) - or the action's id when several share the name and `data.args` says another than the first was pressed |
 | `data.row` | `row` |
 | `"/PATH": value`, `"/TAB/<row>/<COL>": value` (`#n` duplicates folded) | `values["/PATH"]` - only when it differs from the snapshot; `"true"`/`"false"` of a boolean become booleans, a multi-select's `"A,B"` becomes `["A","B"]` |
 | `data.box: "<button>"` | `event`: the message box close action, `args`: the button at its `$action` position; a box without `onClose` maps to nothing (`null`) |
 | `data.client: ["CONTROL_GLOBAL","VIEW_SLOTS","destroy","POPUP"\|"POPOVER"]` | `event: "@CLOSE_POPUP"` / `"@CLOSE_POPOVER"` |
-| `data.args`, `data.refs` | dropped - app_act computes the arguments from the model at act time, after the edits |
+| `data.args`, `data.refs` | not sent - app_act computes the arguments from the model at act time, after the edits |
 | any other `data.client` | refused: a frontend action only a browser performs |
 
 What the card shows is the renderer's portable profile v1 (its README lists
@@ -730,7 +765,8 @@ What differs from Contract B as first written, and why:
   properties - pass what the app reads).
 - Client-only state: a table's selection without a `selected` binding, a
   growing table's loaded page, the open tab
-  of an IconTabBar (all tabs' content is described), scroll position, focus.
+  of an IconTabBar without a bound `selectedKey` (all tabs' content is
+  described either way), scroll position, focus.
 - Named models (`i18n`, `device`, `message`, OData models in switch mode),
   XML templating (`template:repeat`), element bindings (`bindElement`).
 - Custom controls (`z2ui5.cc.*` other than the MessageManager, any

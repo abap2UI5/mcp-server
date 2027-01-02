@@ -255,9 +255,9 @@ fix it.
 | `verify_app` | The whole loop in one call — validate, deploy, build, unit, boot — stopping at the first stage that fails | what the stages need |
 | `verify_project` | The same loop for a FOLDER — deploy_folder, the lint with the project's own `abaplint.jsonc`, build, the unit tests of every class with a test include, the boot of its app (`ui5` and `a11y` as run_app takes them) — stopping at the first stage that fails | what the stages need |
 | `build_static` | A project folder as a **static site** (GitHub Pages): the framework and its classes transpiled, bundled for the browser, the whole backend running in the visitor's tab, starting the app you name. `self_contained` puts UI5 beside the page, for a host that loads from nowhere but itself (a page under a content security policy that names no CDN, such as a Claude artifact; an intranet), its UI5 cached between builds; `changes` names the files that differ from the build before | the npm backend (installed on first use), esbuild (installed on first use); `self_contained`: Chromium and the UI5 CDN at build time |
-| `migrate_report` | Convert the **user interface of a classic ABAP report** into an abap-cloud-gui app class (report2UI5, the logic copied as it is): the class files, the migration report (TODOs, what was not carried over), the refusals with `file:row:col`; `deploy: true` builds it here and answers its selection screen's agent snapshot | abap-cloud-gui (with `npm ci`); `deploy` also the popups and a build |
+| `migrate_report` | Convert the **user interface of a classic ABAP report** into an abap-cloud-gui app class (report2UI5, the logic copied as it is): the class files, the migration report (TODOs, what was not carried over), the refusals with `file:row:col`; `deploy: true` builds it here and answers its selection screen's agent snapshot | abap-cloud-gui (with `npm ci`); `deploy` also ui-toolkit and a build |
 | `backend` | `status` / `start` / `stop` / `restart` of the local express backend | a build (start/restart; status and stop always work) |
-| `remove_app` | Delete a dev app from the sandbox, or list the deployed ones | the sandbox (as deploy_app) |
+| `remove_app` | Delete a dev app (or an interface, a table, ... `deploy_folder` wrote) from the sandbox, or list what is deployed | the sandbox (as deploy_app) |
 | `playground_link` | An app as a **link the person opens**: the browser playground runs the class in their browser tab, source beside it - the link carries the source itself (deflated into the URL fragment), nothing is built or uploaded here. From `file`, a folder (`path`) or `abap_source`; `view` editor, app or full | nothing |
 | `test_data` | **Plausible rows** for the database tables of a project folder, from its `.tabl.xml` (and `.dtel.xml`): `data/<table>.tabu.json` beside the project folder, outside the package abapGit pulls - the local backend inserts them at every boot, `playground_link` and `build_static` carry them, so an app that reads its tables shows data | nothing |
 | `report_issue` | Draft a GitHub issue for a defect in abap2UI5 or its tools for the user to file: a prefilled new-issue link, the markdown, and similar open issues. Posts nothing | nothing (the issue search is GitHub's public one) |
@@ -303,7 +303,11 @@ call. The answer names the file (`config`) and what chose it (`configFrom`).
 
 `scaffold_app` and `add_agent_setup` both execute app-template's own
 `template.json`, for the two kinds of project. `scaffold_app` hands back a
-whole NEW project, app class included, and writes nothing. `add_agent_setup`
+NEW project and writes nothing: first the app class with its sidecar, the
+abapGit metadata and the gates' configs, then a list of the rest, which
+`add_agent_setup` writes into the new folder from disk - or
+`npm create abap2ui5-app@latest <folder> -- --class <zcl_my_app>` writes the
+whole project in one command, without an agent. `add_agent_setup`
 is for the abapGit repository that already exists - most of them never
 started from the template - and does what
 `npm create abap2ui5-app -- --agent-setup` does there, by the template's
@@ -459,10 +463,16 @@ cd abap-cloud-gui && npm ci
 
 With `deploy: true` the class is also written into the dev sandbox together
 with the addon's runtime (`src/01`, its database tables included - the
-backend creates a deployed table at boot) and the popups it calls (a checkout of
-[popups](https://github.com/abap2UI5-addons/popups) at `POPUPS_HOME`, else
-the addon's `.deps/popups`, `../popups` beside it or the addon's
-`build/popups`, in that order), the backend is
+backend creates a deployed table at boot) and what that runtime takes from
+[ui-toolkit](https://github.com/abap2UI5-addons/ui-toolkit) - its utilities,
+and the popups and stores the addon's `scripts/ui-kit.mjs` lists (a checkout
+at `UI_KIT_HOME`, else the addon's `.deps/ui-kit`, where its own scripts
+fetch it, or `../ui-toolkit` beside it, in that order; it has to be at the
+commit the addon pins in `.github/deps.json`, and the answer says when it is
+not). With no checkout there the server fetches ui-toolkit itself, with git at
+exactly that commit, into its workspace - so cloning the addon is all the
+setup there is; `A2UI5_MCP_OFFLINE=1` fetches nothing and names where to put
+one. This needs the addon from its release 1.153.0 on. The backend is
 built, and the answer carries `app_start`'s snapshot of the selection screen —
 `app_act` with `CGUI_EXECUTE` runs the report. The database tables a report
 reads are not in the local backend: the screen runs, a run that reads them
@@ -549,8 +559,9 @@ What to know before switching it on:
   is treated (`tls`): verified, pinned, or accepted unverified.
 - **One system per registration.** Two systems are two entries with two
   names.
-- **No proxy support.** The requests go straight to the host;
-  `HTTPS_PROXY` is not read.
+- **No proxy of its own.** The requests go straight to the host;
+  `HTTPS_PROXY` is read only where node itself is told to
+  (`NODE_USE_ENV_PROXY=1`, in the releases of node that know it).
 - The protocol client is the sandbox's (`lib/appclient.mjs`): it does the
   CSRF token handshake and keeps the stateful session's `sap-contextid`
   itself; this mode adds the logon, the system's cookies and the start
@@ -787,6 +798,19 @@ duplicates none of their content:
   framework clone as the default. Everything it installs lives in
   `~/.abap2ui5-mcp` and is safe to delete.
 - **Port:** the backend listens on 3000 (`A2UI5_MCP_PORT` overrides).
+- **Fewer tools:** every client sends the whole tool list with every request.
+  `A2UI5_MCP_TOOLS` narrows it to the groups a setup uses - `knowledge`,
+  `project`, `view`, `deploy`, `backend`, `run`, `app`, `verify` - and to
+  single tools, comma-separated: `A2UI5_MCP_TOOLS=knowledge,view` is the cheap
+  half alone (about a third of the list), `knowledge,view,lint_abap` adds
+  the lint. `setup_status` and `tool_help` are always there, and
+  `setup_status` says what is switched off and what in the variable named
+  nothing. Unset: every tool.
+- **The same answers next month:** without a checkout the knowledge tools
+  read the tip of each repository's `main`. `A2UI5_MCP_REMOTE_REF` pins that
+  per repository to a tag, a branch or a commit
+  (`abap2UI5=1.152.0,docs=4f2a9c1`); a repository it does not name stays on
+  `main`.
 - **The lint:** `deploy_app` lints with app-template's abaplint config.
   On the npm backend a long-lived worker keeps `@abaplint/core` (installed
   beside `@abaplint/cli` at the same version) with the framework parsed, so
@@ -877,11 +901,14 @@ duplicates none of their content:
 
 ```sh
 npm ci
-npm test
+npm run check    # the manifests gate, ESLint and the tests
 ```
 
-`AGENTS.md` carries the conventions, `CONTRIBUTING.md` and `RELEASING.md` the
-rest of the workflow.
+`AGENTS.md` carries the layout and the rules that apply to every change, and
+points at one page per subsystem under [`docs/agents/`](docs/agents/) - the
+environment variables are a table there
+([environment.md](docs/agents/environment.md)). `CONTRIBUTING.md` and
+`RELEASING.md` carry the rest of the workflow.
 
 `bench/` is [abap2UI5-bench](bench/README.md): how often an AI agent's
 abap2UI5 app passes the template's gates, with and without this server. It is

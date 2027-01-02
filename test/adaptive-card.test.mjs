@@ -164,6 +164,12 @@ test('cardSubmitToAct: the documented mapping', () => {
   // unchanged inputs send nothing; args and refs are app_act's to fill
   assert.deepEqual(cardSubmitToAct(snap, { event: 'SAVE', args: ['Ada'], refs: ['/NAME'], session: 'S1', '/NAME': 'Ada', '/OK': 'false', '/TAGS': 'A', '/QTY': '3', '/T/0/SEL': 'false' }),
     { session: 'S1', event: 'SAVE' });
+  // tiles above a list of the same table: a cell's value is the one of the table that shows it, a structure's too
+  const two = { ...snap, tables: [
+    { id: 't0', path: '/T', name: 'T', label: 'T', columns: [{ name: 'X' }], rowCount: 1, rows: [{ X: 'a' }], editableCells: [] },
+    { ...snap.tables[0], rows: [{ X: 'a', N: '1', 'ADR/CITY': 'Ulm' }], columns: [{ name: 'X' }, { name: 'N' }, { name: 'ADR/CITY' }], editableCells: ['N', 'ADR/CITY'] }] };
+  assert.deepEqual(cardSubmitToAct(two, { event: 'SAVE', '/T/0/N': '1', '/T/0/ADR/CITY': 'Ulm' }), { session: 'S1', event: 'SAVE' });
+  assert.deepEqual(cardSubmitToAct(two, { event: 'SAVE', '/T/0/N': '2' }).values, { '/T/0/N': '2' });
   // changed ones go out in the shape app_act takes
   assert.deepEqual(cardSubmitToAct(snap, { event: 'SAVE', session: 'S1', '/NAME': 'Bob', '/OK': 'true', '/TAGS': 'A,B', '/QTY': '4', '/T/1/SEL': 'true', '/NAME#2': 'Bob' }),
     { session: 'S1', event: 'SAVE', values: { '/NAME': 'Bob', '/OK': true, '/TAGS': ['A', 'B'], '/QTY': '4', '/T/1/SEL': true } });
@@ -175,6 +181,29 @@ test('cardSubmitToAct: the documented mapping', () => {
   assert.throws(() => cardSubmitToAct(snap, { '/NAME': 'x' }), /names no event/);
   assert.throws(() => cardSubmitToAct(snap, null), /is an object/);
   assert.throws(() => cardSubmitToAct(null, { event: 'X' }), /snapshot/);
+});
+
+test('cardSubmitToAct: of several actions with one event, the one pressed', () => {
+  const act = (id, args, more = {}) => ({ id, event: 'SORT', args, label: id, enabled: true, scope: 'screen', ...more });
+  const snap = (actions, rows = [{ ID: '1' }]) => ({
+    snapshotVersion: 1, session: 'S1', fields: [{ id: 'f1', path: '/NAME', kind: 'text', value: 'Ada' }], actions,
+    tables: [{ id: 't1', path: '/T', rows }, { id: 't2', path: '/U', rows: [{ ID: '9' }] }],
+  });
+  const event = (actions, data) => cardSubmitToAct(snap(actions), { event: 'SORT', ...data }).event;
+  const two = [act('a1', ['ASC']), act('a2', ['DESC'])];
+  assert.equal(event(two, { args: ['DESC'] }), 'a2', '"Down" sorted up');
+  assert.equal(event(two, { args: ['ASC'] }), 'SORT', 'the one the name fires anyway keeps the name');
+  assert.equal(event([act('a1', ['X']), act('a2', [])], {}), 'a2', 'the renderer writes no args for an action without any');
+  // resolved arguments: a field's value, a row's cell, a browser's null
+  assert.equal(event([act('a1', ['$model:/NAME']), act('a2', ['X'])], { args: ['X'] }), 'a2');
+  assert.equal(event([act('a1', ['$event']), act('a2', ['X'])], { args: ['X'] }), 'a2', 'a known match before an argument nothing is known about');
+  const perRow = [act('a1', ['$row:ID'], { scope: 'row', table: 't1' }), act('a2', ['$row:ID'], { scope: 'row', table: 't2' })];
+  assert.equal(event(perRow, { row: 0, args: ['9'] }), 'a2');
+  assert.equal(event(perRow, { row: 0, args: ['1'] }), 'SORT');
+  // a disabled one cannot have been pressed, and a payload that fits none falls back to the name
+  assert.equal(event([act('a1', ['ASC'], { enabled: false }), act('a2', ['DESC'])], { args: ['DESC'] }), 'SORT');
+  assert.equal(event(two, {}), 'SORT');
+  assert.equal(event(two, { args: ['OTHER'] }), 'SORT');
 });
 
 test('the card travels as an embedded resource; the format is off by default', () => {

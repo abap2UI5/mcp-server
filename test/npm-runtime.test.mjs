@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  decideBackend, backendKind, sandbox, deployApp, removeApp, readAppSource, listDevApps, lintApp, buildBackend,
+  decideBackend, backendKind, sandbox, deployApp, removeApp, readAppSource, listDevApps, buildStanding, builtMarkerFile, lintApp, buildBackend,
   backendBuilt, runUnitTests, setupStatus, backendStatus, frameworkLintConfig, npmLintTarget, npmModeProblem, planBuild,
   npmPreferenceProblem, startBackend, buildLog, builtAppClasses,
 } from '../lib/runtime.mjs';
@@ -225,6 +225,113 @@ test('a workspace the build cannot write into fails the build with a reason, rec
   const box = await buildBackend({ mode: 'npm' });
   assert.equal(box.ok, false);
   assert.match(box.tail, /the build could not write its files: EEXIST/);
+}));
+
+/* The edit-and-look loop without the build between: an app that was never
+ * built, one that was never deployed, and the quiet one - a class deployed
+ * again after the build, which starts and runs the older code. */
+test('buildStanding: not built, not deployed, changed since the build - and a class deployed again unchanged is none of them', withNpm(async () => {
+  deployApp({ className: 'zcl_npm_a', source: APP('zcl_npm_a') });
+  assert.equal(buildStanding('zcl_npm_a'), null, 'no build at all: the tools say that themselves');
+  assert.equal((await buildBackend({ mode: 'auto' })).ok, true);
+  assert.equal(buildStanding('zcl_npm_a'), null, 'in the build, as deployed');
+  assert.equal(buildStanding('ZCL_NPM_A'), null, 'any spelling');
+  const never = buildStanding('zcl_npm_typo');
+  assert.equal(never.state, 'not-deployed');
+  assert.match(never.message, /neither in the built backend nor deployed - deploy_app it and run build_backend/);
+  deployApp({ className: 'zcl_npm_late', source: APP('zcl_npm_late') });
+  assert.equal(buildStanding('zcl_npm_late').state, 'not-built');
+  assert.match(buildStanding('zcl_npm_late').message, /no build has seen it yet - run build_backend/);
+  removeApp('zcl_npm_late');
+
+  // other text, no build: it starts, with the older code
+  const file = path.join(sandbox().dir, 'zcl_npm_a.clas.abap');
+  const ahead = (s) => { const d = new Date(Date.now() + s * 1000); fs.utimesSync(file, d, d); };
+  const before = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, `${before}* changed\n`);
+  ahead(2);
+  assert.equal(buildStanding('zcl_npm_a').state, 'changed');
+  assert.match(buildStanding('zcl_npm_a').message, /ran the OLDER code/);
+
+  /* the same text again: newer than the build by its date, and a build finds
+   * nothing to do. That answer settles it - it used to be stale for good,
+   * with "run build_backend" as the advice and `unchanged` as its result. */
+  fs.writeFileSync(file, before);
+  const marker = builtMarkerFile();
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(marker, past, past);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, true, 'by the dates alone');
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  const again = await buildBackend({ mode: 'auto' });
+  assert.equal(again.unchanged, true, again.tail);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, false);
+  assert.equal(buildStanding('zcl_npm_a'), null);
+  assert.equal(Math.round(fs.statSync(marker).mtimeMs / 1000), Math.round(past.getTime() / 1000), 'the marker keeps its date');
+  // and a deploy after THAT is stale again
+  fs.writeFileSync(file, `${before}* changed\n`);
+  ahead(2);
+  assert.equal(buildStanding('zcl_npm_a').state, 'changed');
+}));
+
+/* A class deployed while a build runs, after that build read the sandbox: by
+ * its date it was older than the output, so read_app and run_app called it
+ * built - and the build_backend that followed the deploy joined the running
+ * build and answered `built` without it. */
+test('a deploy during a build is not in it: said so, and the build_backend after it builds again', withNpm(async () => {
+  deployApp({ className: 'zcl_npm_a', source: APP('zcl_npm_a') });
+  let second = null;
+  const heard = [];
+  // beforeBuild runs once the build has read the sandbox
+  const first = await buildBackend({
+    mode: 'auto',
+    beforeBuild: async () => {
+      deployApp({ className: 'zcl_npm_a', source: `${APP('zcl_npm_a')}* changed\n` });
+      second = buildBackend({ mode: 'auto', onLine: (l) => heard.push(l) });
+    },
+  });
+  assert.equal(first.ok, true, first.tail);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, true, 'deployed after the build read the sandbox');
+  assert.equal(buildStanding('zcl_npm_a').state, 'changed');
+  const after = await second;
+  assert.equal(after.ok, true, after.tail);
+  assert.notEqual(after.joined, true);
+  assert.ok(heard.some((l) => /building again once it has finished/.test(l)), heard.join('\n'));
+  assert.equal(heard.filter((l) => /^transpile: \d+ dev object/.test(l)).length, 2, 'the build in progress, then one of its own');
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, false);
+  assert.equal(buildStanding('zcl_npm_a'), null);
+}));
+
+test('buildStanding: an app is older than its sources when a class it uses changed, and not for its tests or another app', withNpm(async () => {
+  const user = `${APP('zcl_npm_a')}* NEW ZCL_NPM_HELP( )\n`;
+  const deployAll = (help = '') => {
+    deployApp({ className: 'zcl_npm_a', source: user });
+    deployApp({ className: 'zcl_npm_help', source: `${APP('zcl_npm_help')}${help}` });
+    deployApp({ className: 'zcl_npm_b', source: APP('zcl_npm_b') });
+  };
+  deployAll();
+  assert.equal((await buildBackend({ mode: 'auto' })).ok, true);
+  deployAll();
+  const files = fs.readdirSync(sandbox().dir).map((f) => path.join(sandbox().dir, f));
+  for (const f of files) { const d = new Date(Date.now() + 2000); fs.utimesSync(f, d, d); }
+  assert.equal(buildStanding('zcl_npm_a'), null, 'the same text deployed again is no change, whatever its date');
+  deployAll('* changed\n');
+  const standing = buildStanding('zcl_npm_a');
+  assert.equal(standing && standing.state, 'changed');
+  assert.match(standing.message, /^zcl_npm_help, which zcl_npm_a uses, changed after the last build - this ran the OLDER code/);
+  assert.equal(buildStanding('zcl_npm_b'), null, 'an app that does not use it');
+  // the tests of an app are in no started app; read_app, which run_unit_tests points at, says them
+  deployAll();
+  deployApp({ className: 'zcl_npm_a', source: user, testclasses: TESTS() });
+  assert.equal(buildStanding('zcl_npm_a'), null);
+  assert.equal(readAppSource('zcl_npm_a').staleInBackend, true);
+  // a helper taken out is a change as well, and so is a domain the app's fields hang on
+  deployAll();
+  removeApp('zcl_npm_help');
+  assert.match(buildStanding('zcl_npm_a').message, /^zcl_npm_help, which zcl_npm_a uses, changed/);
+  deployAll();
+  assert.equal(buildStanding('zcl_npm_a'), null);
+  fs.writeFileSync(path.join(sandbox().dir, 'zcl_npm_help.doma.xml'), '<DD01V/>');
+  assert.match(buildStanding('zcl_npm_a').message, /^zcl_npm_help, which/);
 }));
 
 test('build_backend on the package: the sandbox transpiled, the dev tests run alone, a removed app pruned', withNpm(async (t, { workspace, dir }) => {

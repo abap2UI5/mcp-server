@@ -13,14 +13,15 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { systemConfig, createSystemHttp } from '../lib/system.mjs';
+import { systemConfig, createSystemHttp, nodeRequest } from '../lib/system.mjs';
 import {
   writeConfig, describeWrite, writableClassName, writeDisabledMessage, definedClass, sidecarFacts, sameSource, partFile,
   classPath, partPath, parseClassMetadata, parseLock, parseActivation, parseUnitRun, adtErrorText,
-  createClassBody, activationBody, unitRunBody, writeClass, activateClass, DEFAULT_ALLOW, WRITE_ENV,
+  createClassBody, activationBody, unitRunBody, writeClass, activateClass, runClassUnitTests, DEFAULT_ALLOW, WRITE_ENV,
 } from '../lib/system-write.mjs';
 import { SYSTEM_TOOLS, SYSTEM_TOOL_NAMES, SYSTEM_WRITE_TOOLS, SYSTEM_WRITE_TOOL_NAMES } from '../lib/system-tools.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
+import { AgentError } from '../lib/appclient.mjs';
 import { fakeSystem, USER, PASSWORD } from './helpers/fake-system.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -296,6 +297,68 @@ test('writeClass: a client that cancels mid-write still unlocks - the unlock has
   assert.equal(res.unlocked, true);
 });
 
+/** writeClass on the fake system, over real http; `hook(url, init)` may answer
+ *  a request in the wire's place or throw (undefined: it goes through). */
+async function writeOnFake(classes, hook, signal) {
+  const fake = await fakeSystem({ adt: { classes } });
+  try {
+    const config = systemConfig({ A2UI5_MCP_SYSTEM_URL: fake.launchUrl, A2UI5_MCP_SYSTEM_USER: USER, A2UI5_MCP_SYSTEM_PASSWORD: PASSWORD });
+    const sys = createSystemHttp(config, { request: async (url, init) => (await hook(url, init)) ?? nodeRequest(url, init) });
+    const res = await writeClass({ className: 'zcl_x', source: SOURCE('zcl_x'), description: 'd', packageName: '$TMP' }, { config, sys, write: writeConfig({}), signal });
+    return { res, locks: fake.adt.locks, cls: fake.adt.classes.get('ZCL_X'), log: fake.log };
+  } finally {
+    await fake.close();
+  }
+}
+const isLock = (url) => url.includes('_action=LOCK');
+/** The request runs on the system, its answer is lost on the way back. */
+const answerLost = async (url, init) => {
+  await nodeRequest(url, { ...init, signal: undefined });
+  throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+};
+
+test('writeClass: a cancel while the LOCK is being answered leaves no lock behind and writes nothing', async () => {
+  const cancel = new AbortController();
+  const { res, locks, cls } = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => {
+    if (!isLock(url)) return undefined;
+    const answer = await nodeRequest(url, { ...init, signal: undefined }); // the system has the lock now
+    cancel.abort();
+    init.signal.throwIfAborted(); // what a request on the client's signal does here
+    return answer;
+  }, cancel.signal);
+  assert.equal(locks.size, 0, 'the lock was given back');
+  assert.equal(cls.main, 'old');
+  assert.match(res.failed, /cancelled by the client - nothing was written/);
+  assert.equal(res.unlocked, true);
+});
+
+test('writeClass: a lost answer is said as what may have run - the created class, the lock, the written file', async () => {
+  // the lock: the class was created before it, and the session that may hold the lock is ended
+  const lock = await writeOnFake({}, async (url, init) => (isLock(url) ? answerLost(url, init) : undefined));
+  assert.match(lock.res.failed, /locking ZCL_X was interrupted - .*ECONNRESET.* - the class was created, empty; no source was written/);
+  assert.equal(lock.res.created, true);
+  assert.match(lock.res.lockNotReleased, /may have been taken.*SM12/);
+  assert.equal(lock.log.at(-1).path, '/sap/bc/adt/compatibility/graph');
+  assert.equal(lock.log.at(-1).session, 'stateless');
+  // the create
+  const create = await writeOnFake({}, async (url, init) => (init.method === 'POST' && new URL(url).pathname.endsWith('/oo/classes') ? answerLost(url, init) : undefined));
+  assert.ok(create.cls, 'the fake did create it');
+  assert.match(create.res.failed, /creating ZCL_X in \$TMP was interrupted.*MAY exist on/);
+  // the source
+  const put = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => (init.method === 'PUT' ? answerLost(url, init) : undefined));
+  assert.equal(put.cls.main, SOURCE('zcl_x'), 'the fake did save it');
+  assert.match(put.res.failed, /zcl_x\.clas\.abap was sent and never answered, so it MAY be on the system/);
+  assert.doesNotMatch(put.res.failed, /nothing was written/);
+  assert.deepEqual(put.res.maybeWritten, ['zcl_x.clas.abap']);
+  assert.equal(put.locks.size, 0);
+  // never connected: that one is certain
+  const unsent = await writeOnFake({ ZCL_X: { main: 'old' } }, async (url, init) => {
+    if (init.method === 'PUT') throw Object.assign(new Error('x'), { code: 'ECONNREFUSED', written: false });
+  });
+  assert.match(unsent.res.failed, /nothing was written/);
+  assert.equal(unsent.res.maybeWritten, undefined);
+});
+
 test('writeClass: an unlock the system does not confirm is said, never hidden', async () => {
   const { sys } = scripted(async (r) => {
     if (r.method === 'GET' && r.path.endsWith('/zcl_x')) return { headers: { 'x-csrf-token': 'T1' }, body: META() };
@@ -403,6 +466,52 @@ test('activateClass refuses a class that does not exist before it asks for an ac
   assert.match(res.refused, /ZCL_X does not exist on host:44300 - system_write_class writes it first/);
   assert.equal(seen.length, 1);
   assert.ok(!seen.some((r) => r.method === 'POST'));
+});
+
+test('an HTML page in the place of an ADT answer is never an activated class, a passed run or a class to overwrite', async () => {
+  const page = { headers: { 'content-type': 'text/html' }, body: '<!DOCTYPE html>\n<html><head><title>Logon</title></head><body><form><input name="sap-user"></form></body></html>' };
+  const deps = (html) => {
+    const { sys, seen } = scripted(async (r) => {
+      if (html(r)) return page;
+      if (r.method === 'GET' && r.path.endsWith('/zcl_x')) return { headers: { 'x-csrf-token': 'T1' }, body: META() };
+      if (r.action === 'LOCK') return { body: LOCK_LOCAL };
+      return r.method === 'GET' ? { body: 'old source' } : {};
+    });
+    return { config: cfg(), sys, write: writeConfig({}), seen };
+  };
+  const said = (e) => e instanceof AgentError && /host:44300 answered HTTP 200 with a logon page, not with an ADT answer.*Basic logon of dev/.test(e.message);
+  await assert.rejects(activateClass({ className: 'zcl_x' }, deps((r) => r.path.endsWith('/activation'))), said);
+  await assert.rejects(runClassUnitTests({ className: 'zcl_x' }, deps((r) => r.path.endsWith('/testruns'))), said);
+  const input = { className: 'zcl_x', source: SOURCE('zcl_x'), packageName: '$TMP' };
+  await assert.rejects(writeClass(input, deps(() => true)), said, 'not "its metadata does not say who changed it - pass overwrite"');
+  // under the lock: the write is not taken for done, and the lock is given back
+  const put = deps((r) => r.method === 'PUT');
+  const res = await writeClass(input, put);
+  assert.equal(res.ok, false);
+  assert.match(res.failed, /logon page/);
+  assert.deepEqual(res.written, []);
+  assert.equal(res.unlocked, true);
+});
+
+test('a class that is inactive on the system is said to be, also when nothing was written or no error was reported', async () => {
+  const input = { className: 'zcl_x', source: SOURCE('zcl_x'), packageName: '$TMP' };
+  const on = (version, activation = '') => scripted(async (r) => {
+    if (r.method === 'GET' && r.path.endsWith('/zcl_x')) return { headers: { 'x-csrf-token': 'T1' }, body: META().replace('adtcore:name="ZCL_X"', `adtcore:name="ZCL_X" adtcore:version="${version}"`) };
+    return { body: r.method === 'GET' ? SOURCE('zcl_x') : activation };
+  }).sys;
+  const again = await writeClass(input, { config: cfg(), sys: on('inactive'), write: writeConfig({}) });
+  assert.match(again.note, /already has this source - nothing was written/);
+  assert.equal(again.active, false);
+  assert.match(again.next, /INACTIVE there.*system_activate \{ class_name: "zcl_x" \}/);
+  const active = await writeClass(input, { config: cfg(), sys: on('active'), write: writeConfig({}) });
+  assert.equal(active.next, undefined);
+  // the preaudit answers with the inactive objects and not one message
+  const ref = (name) => `<ioc:entry><ioc:object ioc:user="DEV"><ioc:ref adtcore:uri="/x" adtcore:name="${name}"/></ioc:object></ioc:entry>`;
+  const asked = await activateClass({ className: 'zcl_x' }, { config: cfg(), sys: on('inactive', `<ioc:inactiveObjects xmlns:ioc="i">${ref('ZIF_X')}${ref('ZCL_X')}</ioc:inactiveObjects>`), write: writeConfig({}) });
+  assert.equal(asked.activated, false);
+  assert.deepEqual(asked.inactive, ['ZIF_X', 'ZCL_X']);
+  assert.doesNotMatch(asked.note, /fix the errors/);
+  assert.match(asked.note, /reported no error, only what is still inactive/);
 });
 
 test('the write tools: documented, marked experimental and real, and never sharing a name', () => {

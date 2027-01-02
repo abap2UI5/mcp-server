@@ -106,9 +106,14 @@ Worth knowing before assessing a report:
   leaves it - a dangling link included, since writing through one creates
   its target wherever it points - and opened with `O_NOFOLLOW`, so a link
   that appears after the check fails the write instead of redirecting it
-  (`lib/contain.mjs`). Checkouts whose CODE this server runs anyway - the
-  framework (its backend), samples-controls' scripts (`scope_of`, the full
-  build), abap-cloud-gui's converter (imported in-process), app-template's
+  (`lib/contain.mjs`). A project folder is held to the same rule where a
+  tool finds a file by name or writes one: the rows of a table (`data/`)
+  that leave the project are refused, an include beside a class file has to
+  be a `.abap` source by its target's name too, and `save_to`, `test_data`
+  and `flow_record` never write through a link. Checkouts whose CODE this
+  server runs anyway - the framework (its backend), samples-controls'
+  scripts (`scope_of`, the full build), abap-cloud-gui's converter and its
+  `scripts/ui-kit.mjs` (imported in-process), app-template's
   `scripts/check-pin.mjs` - are trusted the way that code is; the link
   checks still apply to what is read from them.
 - **`migrate_report` refuses a report that carries the transpiler's code
@@ -190,7 +195,10 @@ Worth knowing before assessing a report:
   records (`git fetch --depth 1 <sha>`, the checkout's `rev-parse` verified
   before it is used) - never a branch, except for a release that records
   none, which gets the default branch's HEAD resolved to a sha and says
-  so. `build_static` installs its bundling tools the same way, once, into
+  so. **ui-toolkit**, which `migrate_report { deploy: true }` needs beside
+  an abap-cloud-gui checkout, is fetched the same way when no checkout of
+  it is there: at the one commit that checkout pins (`.github/deps.json`),
+  into the workspace, and not at all when it pins none. `build_static` installs its bundling tools the same way, once, into
   `~/.abap2ui5-mcp/static-tools`: esbuild and the browser stand-ins of
   Node's modules (`STATIC_TOOLS` in `lib/static-build.mjs`, exact versions,
   `--ignore-scripts` - esbuild takes its binary from its platform package),
