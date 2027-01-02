@@ -103,9 +103,10 @@ parses, `performAction` in `lib/browser.mjs` performs): `drag` is the mouse
 (down, move in `steps`, up) from a point of an element to another element or
 by dx/dy - a canvas or a splitter listens to exactly that; `screenshot` adds a
 picture after its step (at most `MAX_STEP_SHOTS`); `read` answers an attribute
-or a property, a long value cut at `READ_MAX`; `save` fetches the src/href of
-an element INSIDE the page (data:, blob: and backend URLs alike) and writes it
-to `<screenshot dir>/files`. Every download the page offers is written there
+or a property, a long value cut at `READ_MAX`; `save` writes what the src/href of
+an element points at to `<screenshot dir>/files`: a backend URL fetched inside
+the page, a data: URI decoded in the server and a blob: URL taken as a
+download - the page's own `connect-src 'self'` refuses a fetch of either. Every download the page offers is written there
 too and listed under `files` (`saveDownload`); names are made safe by
 `safeFileName`, the newest `FILES_KEPT` are kept. `keep_open` keeps the
 context in `sessions` (at most `MAX_SESSIONS`, closed after
