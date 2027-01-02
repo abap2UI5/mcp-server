@@ -8,9 +8,7 @@
 #             or the registry publish fails after the npm one.
 #   windows - the same suite on Windows. The code branches on the platform in
 #             a dozen places (process trees, the npm and npx shims, links,
-#             paths) and the tests carry their own win32 skips, but no job ran
-#             there. Informational (continue-on-error) until it has been green
-#             once - see the job.
+#             paths) and the tests carry their own win32 skips.
 #   lint    - ESLint over server.mjs, lib/ and scripts/ (eslint.config.mjs):
 #             an undefined name, an unused import or binding, a duplicate key.
 #   audit   - `npm audit` on the runtime dependencies, separately so an
@@ -88,17 +86,13 @@ jobs:
         env:
           A2UI5_MCP_NETWORK_TESTS: '1'
 
-  # The suite on Windows. continue-on-error: this job was added without a
-  # Windows machine to run it on, so its first runs say what the platform
-  # branches really do there - a red job here is a finding to fix, and it
-  # must not block a pull request that did not cause it. Once it has been
-  # green, delete the continue-on-error line: from then on it gates like
-  # the others. No registry tests: they are the npm backend end to end,
+  # The suite on Windows. It gates like the others: it was informational until
+  # it had been green once, and its first run found nineteen tests that only
+  # ran on POSIX. No registry tests: they are the npm backend end to end,
   # which the Linux jobs cover; this one is for the platform branches.
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

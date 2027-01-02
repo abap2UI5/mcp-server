@@ -178,7 +178,7 @@ request, every night and on demand, in six jobs:
 | Job | What it proves |
 | --- | --- |
 | `test` | `npm test` and the manifests gate on Node 22 and 24, no sibling checkout |
-| `windows` | `npm test` on Windows. Informational (`continue-on-error`) until it has been green once — then that line goes |
+| `windows` | `npm test` on Windows, without the registry tests |
 | `lint` | `npm run lint` |
 | `audit` | `npm audit` over the runtime dependencies |
 | `smoke` | the suite with the siblings cloned and the network tests on |

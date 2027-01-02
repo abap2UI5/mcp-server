@@ -19,8 +19,8 @@
   the source is `abap_source`, in `migrate_report` `source`. A call with the
   other spelling was refused with the list of arguments. It is renamed now when
   there is no doubt; a call that gives both is still refused.
-- **The test suite runs on Windows.** The `windows` job, added as
-  informational, failed 19 tests on its first run - none of them a defect of
+- **The test suite runs on Windows.** The `windows` job
+  failed 19 tests on its first run - none of them a defect of
   the server, all of them a reason nobody could tell: a `.gitattributes` now
   pins LF (a Windows clone checked the files out with CRLF, and the vendored
   renderer's recorded hashes, the manifests rendered from `server.json` and the
@@ -81,7 +81,7 @@
   The `smoke` job reads the siblings at the tip of their `main`, and a rename
   there was only noticed at the next push here: `ci.yml` now also runs on a
   schedule. `test` runs on Node 22 and 24, a `windows` job runs the suite on
-  Windows (informational until it has been green once), `lint` runs ESLint
+  Windows, `lint` runs ESLint
   (`npm run lint`), and `scripts/check-skips.mjs` fails `smoke` and `browser`
   on a test that skipped itself for a reason the job does not allow.
 
