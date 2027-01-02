@@ -231,6 +231,45 @@ test('a pinned certificate is accepted without a CA, any other is refused before
   }
 });
 
+test('the pin holds through a proxy node is told to use: the pinned certificate answers, another gets no byte', { skip: !HAVE_OPENSSL && 'needs openssl on PATH' }, async () => {
+  const sys = await tlsSystem();
+  const through = [];
+  const proxy = http.createServer();
+  proxy.on('connect', (req, client, head) => {
+    through.push(req.url);
+    const up = net.connect(Number(new URL(sys.url).port), '127.0.0.1', () => {
+      client.write('HTTP/1.1 200 OK\r\n\r\n');
+      up.write(head);
+      up.pipe(client).pipe(up);
+    });
+    for (const socket of [up, client]) socket.on('error', () => { up.destroy(); client.destroy(); });
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  try {
+    const at = `http://127.0.0.1:${proxy.address().port}`;
+    const script = `import { nodeRequest } from ${JSON.stringify(new URL('../lib/system.mjs', import.meta.url).href)};
+const [url, good] = process.argv.slice(1);
+const said = [];
+for (const pin of [good, 'CD'.repeat(32)]) said.push(await nodeRequest(url, { headers: { authorization: 'Basic x', connection: 'close' }, pin }).then((r) => r.status, (e) => e.code));
+console.log(JSON.stringify(said));
+process.exit(0);`;
+    const run = spawn(process.execPath, ['--input-type=module', '-e', script, sys.url, sys.fingerprint], {
+      env: { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: at, https_proxy: at, NO_PROXY: '', no_proxy: '' },
+    });
+    let out = '';
+    run.stdout.on('data', (d) => { out += d; });
+    await new Promise((r) => run.on('close', r));
+    // the switch is a later 22.x of node's; before it the request goes straight to the host
+    assert.match(out, /^\[200,"CERT_PIN_MISMATCH"\]/, out);
+    assert.equal(sys.seen.requests, 1, 'the logon went out once, to the pinned certificate');
+    if (process.allowedNodeEnvironmentFlags.has('--use-env-proxy')) assert.equal(through.length, 2, 'both went through the proxy');
+  } finally {
+    proxy.closeAllConnections();
+    proxy.close();
+    sys.close();
+  }
+});
+
 test('the password command: on a timeout its whole process tree dies, not only the shell', { skip: process.platform === 'win32' && 'POSIX process groups' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-pwcmd-'));
   const beat = path.join(dir, 'beat');

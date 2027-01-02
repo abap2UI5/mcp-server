@@ -201,6 +201,10 @@ test('editsFromForm keeps only what the user changed', async () => {
   const text = snap.fields.find((f) => f.kind === 'text' && f.editable);
   const changed = entries.map((e) => (e.key === text.id ? { ...e, value: 'typed' } : e));
   assert.deepEqual(editsFromForm(snap, changed), { [text.id]: 'typed' });
+  // tiles above a list of the same table: the cell of the table it can be edited in
+  const two = { fields: [], tables: [{ id: 't1', path: '/T', rows: [{ X: 'a' }], editableCells: [] }, { id: 't2', path: '/T', rows: [{ X: 'a', N: '1' }], editableCells: ['N'] }] };
+  assert.deepEqual(editsFromForm(two, [{ key: '/T/0/N', value: '1' }]), {});
+  assert.deepEqual(editsFromForm(two, [{ key: '/T/0/N', value: '2' }]), { '/T/0/N': '2' });
 });
 
 test('an untouched choice without a matching key and an unchecked box with an ABAP value send nothing', () => {

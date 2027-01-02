@@ -386,7 +386,8 @@
   table cell that is an HBox or VBox was recorded as `COL<n>: null`; that null
   states nothing now, and the columns that took its place are not held against
   the flow. A table shown both as a list and as tiles is compared by the list's
-  rows.
+  rows. The same goes for a list inside a row, whose columns were recorded as
+  null under their own names.
 - **A class deployed while a build runs is no longer taken for built.** By its
   date it was older than the output, so `read_app` and `run_app` ran the code from
   before it without a word, and the `build_backend` that followed the deploy
@@ -443,6 +444,9 @@
   loop and `backend { action: "restart" }`, and `interact_app` performs no action
   on the empty screen. An event whose roundtrip is still unanswered at the end of
   the script is an error too.
+- **A kept browser session cannot be held for good.** A page whose script loops, a
+  `save` the backend never answers and a download that never ends each stop at a
+  timeout now; the calls behind them, a `close` included, get their turn.
 - **A large screen is cut once.** The snapshot was fitted to exactly the answer
   budget, the note about what was cut went on top, and the answer was cut again -
   the note then named more rows than the answer held.

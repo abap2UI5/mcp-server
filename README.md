@@ -559,8 +559,9 @@ What to know before switching it on:
   is treated (`tls`): verified, pinned, or accepted unverified.
 - **One system per registration.** Two systems are two entries with two
   names.
-- **No proxy support.** The requests go straight to the host;
-  `HTTPS_PROXY` is not read.
+- **No proxy of its own.** The requests go straight to the host;
+  `HTTPS_PROXY` is read only where node itself is told to
+  (`NODE_USE_ENV_PROXY=1`, in the releases of node that know it).
 - The protocol client is the sandbox's (`lib/appclient.mjs`): it does the
   CSRF token handshake and keeps the stateful session's `sap-contextid`
   itself; this mode adds the logon, the system's cookies and the start

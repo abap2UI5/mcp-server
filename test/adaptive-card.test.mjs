@@ -164,6 +164,12 @@ test('cardSubmitToAct: the documented mapping', () => {
   // unchanged inputs send nothing; args and refs are app_act's to fill
   assert.deepEqual(cardSubmitToAct(snap, { event: 'SAVE', args: ['Ada'], refs: ['/NAME'], session: 'S1', '/NAME': 'Ada', '/OK': 'false', '/TAGS': 'A', '/QTY': '3', '/T/0/SEL': 'false' }),
     { session: 'S1', event: 'SAVE' });
+  // tiles above a list of the same table: a cell's value is the one of the table that shows it, a structure's too
+  const two = { ...snap, tables: [
+    { id: 't0', path: '/T', name: 'T', label: 'T', columns: [{ name: 'X' }], rowCount: 1, rows: [{ X: 'a' }], editableCells: [] },
+    { ...snap.tables[0], rows: [{ X: 'a', N: '1', 'ADR/CITY': 'Ulm' }], columns: [{ name: 'X' }, { name: 'N' }, { name: 'ADR/CITY' }], editableCells: ['N', 'ADR/CITY'] }] };
+  assert.deepEqual(cardSubmitToAct(two, { event: 'SAVE', '/T/0/N': '1', '/T/0/ADR/CITY': 'Ulm' }), { session: 'S1', event: 'SAVE' });
+  assert.deepEqual(cardSubmitToAct(two, { event: 'SAVE', '/T/0/N': '2' }).values, { '/T/0/N': '2' });
   // changed ones go out in the shape app_act takes
   assert.deepEqual(cardSubmitToAct(snap, { event: 'SAVE', session: 'S1', '/NAME': 'Bob', '/OK': 'true', '/TAGS': 'A,B', '/QTY': '4', '/T/1/SEL': 'true', '/NAME#2': 'Bob' }),
     { session: 'S1', event: 'SAVE', values: { '/NAME': 'Bob', '/OK': true, '/TAGS': ['A', 'B'], '/QTY': '4', '/T/1/SEL': true } });

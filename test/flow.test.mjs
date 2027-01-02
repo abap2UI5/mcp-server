@@ -191,7 +191,8 @@ test('the ids of a screen are not kept: a step is written by model path and even
         { event: 'PICK', label: 'Pick', scope: 'row', table: 't1' }, { event: 'PICK', label: 'Pick', scope: 'row', table: 't2' },
       ].map((a, i) => ({ id: `a${i + 1}`, enabled: true, scope: 'screen', args: [], ...a }));
       const rows = [{ ID: '1' }];
-      return { session: 'S', title, fields, actions, tables: [{ id: 't1', path: '/T_ONE', rowCount: 1, rows }, { id: 't2', path: '/T_TWO', rowCount: 1, rows }] };
+      return { session: 'S', title, fields, actions, tables: [{ id: 't1', path: '/T_ONE', rowCount: 1, rows }, { id: 't2', path: '/T_TWO', rowCount: 1, rows },
+        { id: 't3', path: '/T_ONE', rowCount: 1, rows, editableCells: ['ADR/CITY'] }] };
     };
     return {
       async start() { return screen('start'); },
@@ -204,9 +205,9 @@ test('the ids of a screen are not kept: a step is written by model path and even
       },
     };
   };
-  const steps = [{ values: { f2: 'B', 't1/0/ID': '9' }, event: 'a1' }, { event: 'a2' }, { event: 'a3' }, { event: 'a4', row: 0 }, { event: 'a5', row: 0 }];
+  const steps = [{ values: { f2: 'B', 't1/0/ID': '9', 't3/0/ADR/CITY': 'Ulm' }, event: 'a1' }, { event: 'a2' }, { event: 'a3' }, { event: 'a4', row: 0 }, { event: 'a5', row: 0 }];
   const { flow } = await recordFlow(app(), { app: 'zcl_a', steps }, { gapMs: 0 });
-  assert.deepEqual(flow.steps[0].values, { '/SECOND': 'B', '/T_ONE/0/ID': '9' });
+  assert.deepEqual(flow.steps[0].values, { '/SECOND': 'B', '/T_ONE/0/ID': '9', '/T_ONE/0/ADR/CITY': 'Ulm' }, 'a field of a structure, in the second table that shows it, too');
   assert.deepEqual(flow.steps.map((s) => s.event), ['SAVE', 'SORT', 'SORT', 'PICK', 'PICK']);
   assert.deepEqual(flow.steps.map((s) => s.actionIs), [undefined, undefined,
     { label: 'Sort down', args: ['DESC'] }, undefined, { label: 'Pick', args: [], table: '/T_TWO' }], 'said only where the name alone fires another action');
@@ -342,7 +343,7 @@ test('a flow recorded before a layout cell was described replays: its null COL<n
   const old = essenceOf([{ ID: '1', COL2: null }, { ID: '2', COL2: null }]);
   assert.deepEqual(compareEssence(old, essenceOf([{ ID: '1', NAME: 'a' }, { ID: '2', NAME: 'b' }])), []);
   assert.equal(compareEssence(old, essenceOf([{ ID: '1', NAME: 'a' }, { ID: '3', NAME: 'b' }])).length, 1, 'another ID is a change');
-  assert.equal(compareEssence(essenceOf([{ ID: '1', NAME: null }]), essenceOf([{ ID: '1' }])).length, 1, 'a named column gone is one too');
+  assert.deepEqual(compareEssence(essenceOf([{ ID: '1', NAME: null }]), essenceOf([{ ID: '1' }])), [], 'a named one that held nothing: a list inside a row');
   // the row a step acted on, found by what was recorded of it
   const acted = [];
   const client = {
