@@ -356,6 +356,41 @@ test('a port owner that answers at once does not hide a backend that exits after
   }
 });
 
+/* The second caller of that window: the child counts as the live backend from
+ * its "Listening on", so a call that arrived before the start had checked it
+ * was told "running" - and its app tools talked to the port's owner - while
+ * the first caller got the error. */
+test('a call during the start\'s check joins it instead of being told "running"', async () => {
+  const blocker = http.createServer((req, res) => res.end('somebody else'));
+  await new Promise((r) => blocker.listen(PORT, '127.0.0.1', r));
+  setKnob('SAY_LISTENING_AND_EXIT', '1');
+  setKnob('EXIT_AFTER_MS', String(LIVENESS_MS - 150));
+  try {
+    const first = startBackend();
+    first.catch(() => {});
+    await until(() => backendStatus().running, 'the "Listening on"');
+    await assert.rejects(startBackend(), /exited \(0\) right after it said it was listening/);
+    await assert.rejects(first, /exited \(0\) right after it said it was listening/);
+  } finally {
+    clearKnob('SAY_LISTENING_AND_EXIT');
+    clearKnob('EXIT_AFTER_MS');
+    await new Promise((r) => blocker.close(r));
+  }
+});
+
+test('a start after a stop that hit the check is a start of its own', async () => {
+  const first = startBackend();
+  await until(() => backendStatus().running, 'the "Listening on"');
+  const stopped = stopBackend();
+  await until(() => !backendStatus().running, 'the stop');
+  const second = await startBackend();
+  assert.equal(second.running, true);
+  await stopped;
+  await first;
+  assert.equal(await portOpen(), true);
+  await stopBackend();
+});
+
 /* A stop during a start: the child is `server` only once it listens, so
  * stopBackend() had nothing to kill - the server's shutdown exited with the
  * child still booting (an orphan holding the port), and `backend stop`
