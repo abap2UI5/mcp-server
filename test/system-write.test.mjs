@@ -493,6 +493,27 @@ test('an HTML page in the place of an ADT answer is never an activated class, a 
   assert.equal(res.unlocked, true);
 });
 
+test('a class that is inactive on the system is said to be, also when nothing was written or no error was reported', async () => {
+  const input = { className: 'zcl_x', source: SOURCE('zcl_x'), packageName: '$TMP' };
+  const on = (version, activation = '') => scripted(async (r) => {
+    if (r.method === 'GET' && r.path.endsWith('/zcl_x')) return { headers: { 'x-csrf-token': 'T1' }, body: META().replace('adtcore:name="ZCL_X"', `adtcore:name="ZCL_X" adtcore:version="${version}"`) };
+    return { body: r.method === 'GET' ? SOURCE('zcl_x') : activation };
+  }).sys;
+  const again = await writeClass(input, { config: cfg(), sys: on('inactive'), write: writeConfig({}) });
+  assert.match(again.note, /already has this source - nothing was written/);
+  assert.equal(again.active, false);
+  assert.match(again.next, /INACTIVE there.*system_activate \{ class_name: "zcl_x" \}/);
+  const active = await writeClass(input, { config: cfg(), sys: on('active'), write: writeConfig({}) });
+  assert.equal(active.next, undefined);
+  // the preaudit answers with the inactive objects and not one message
+  const ref = (name) => `<ioc:entry><ioc:object ioc:user="DEV"><ioc:ref adtcore:uri="/x" adtcore:name="${name}"/></ioc:object></ioc:entry>`;
+  const asked = await activateClass({ className: 'zcl_x' }, { config: cfg(), sys: on('inactive', `<ioc:inactiveObjects xmlns:ioc="i">${ref('ZIF_X')}${ref('ZCL_X')}</ioc:inactiveObjects>`), write: writeConfig({}) });
+  assert.equal(asked.activated, false);
+  assert.deepEqual(asked.inactive, ['ZIF_X', 'ZCL_X']);
+  assert.doesNotMatch(asked.note, /fix the errors/);
+  assert.match(asked.note, /reported no error, only what is still inactive/);
+});
+
 test('the write tools: documented, marked experimental and real, and never sharing a name', () => {
   assert.deepEqual(SYSTEM_WRITE_TOOL_NAMES, ['system_activate', 'system_unit_tests', 'system_write_class']);
   for (const t of SYSTEM_WRITE_TOOLS) {
