@@ -1498,6 +1498,21 @@ test('a control that repeats a template per row - tiles in a FlexBox - is operat
   assert.deepEqual(app.bodies[2].S_FRONT.T_EVENT_ARG, ['s0', 's0']);
 });
 
+test('a number a double cannot hold is sent as it was written', async () => {
+  const sent = async (key, value) => {
+    const app = fakeApp(page('<Input value="{/N}"/><Table items="{/T}"><columns><Column/></columns><items><ColumnListItem><cells><Input value="{Q}"/></cells></ColumnListItem></items></Table>'
+      + '<Button text="Go" press=".eB([\'GO\'])"/>'), { N: 12, T: [{ Q: 1 }] });
+    await app.client.act((await app.client.start('z_t')).session, { event: 'GO', values: { [key]: value } });
+    return app.bodies[1].MODEL;
+  };
+  for (const [value, want] of [
+    ['9007199254740995', '9007199254740995'], ['-9007199254740995', '-9007199254740995'], ['0.12345678901234567', '0.12345678901234567'],
+    // what round-trips stays a number, whatever its zeros look like
+    ['9007199254740991', 9007199254740991], ['012.50', 12.5], ['0.0000001', 1e-7], ['1000000000000000000000000', 1e24], ['0.00', 0], [7.25, 7.25],
+  ]) assert.deepEqual(await sent('N', value), { N: want }, String(value));
+  assert.deepEqual(await sent('t1/0/Q', '12345678901234567.89'), { T: { __delta: { 0: { Q: '12345678901234567.89' } } } });
+});
+
 test('a repeated template keeps what does not read the row: its field is filled once, its action fires without `row`', async () => {
   const app = fakeApp(page(
     '<FlexBox items="{/T}"><VBox><Text text="{A}"/><Input value="{/NOTE}" submit=".eB([\'NOTE\'], ${/NOTE})"/><Button text="New" press=".eB([\'NEW\'], ${$source>/text})"/>'
