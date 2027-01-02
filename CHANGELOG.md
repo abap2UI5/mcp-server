@@ -114,12 +114,32 @@
   started with an error shows the error beside its picture, as code - it is the
   pull request's text in the bot's comment, where a link, a mention or a `|` took
   effect. Changed apps past the first ten are counted instead of dropped.
-- **A failed ABAP Unit assertion says what it compared.** `run_unit_tests` and
-  `abap2ui5-unit` printed the runtime's exception object whole, with the message
-  and the two values last, and cut it at 2,000 characters - a test that asserts
-  through a helper or two lost them. The error starts with them now
-  (`kernel_cx_assert: the sum - expected '4', actual '3'`), followed by the
-  stack; an exception class's own attributes and its `previous` stay.
+- **A failing unit test says what failed in its first line.** `run_unit_tests` and
+  `abap2ui5-unit` printed an ABAP exception as the JavaScript object it is - 30 to
+  50 lines, the assertion's message and the two values last, where a long value
+  or a deep stack pushed them past what an answer carries. `error` starts with
+  `<class>: <text>` now, with the expected and the actual value (two long ones
+  from where they start to differ), an exception class's own attributes, the
+  previous exceptions and the stack; the answer is about half the size.
+- **A unit test run that times out names the test it was in.** One method in an
+  endless loop cost the whole run its answer. The error names the last test that
+  started, how many ran before it and which of those had failed.
+- **`test_data` writes values its fields can hold, and a row that does not fit
+  fails the build.** A rating of DEC 3,2 was filled with 63.94, which SQLite
+  stores and every SELECT on the table then dumped on; a byte string was text, an
+  INT1 went past 255, and a table keyed by a short CHAR field (BUKRS, WERKS) got
+  one row. A hand-written row whose value does not fit (a date as `2026-01-02`,
+  text in a number) fails the build now, with row and field named. The client
+  column is filled whatever its name: with `CLIENT` instead of `MANDT` it stayed
+  empty, and a MODIFY of a row just read inserted a second one.
+- **`call_handler` returns what the handler answered, and says why it failed.** A
+  handler that raised answered "failed: Error" and carries the exception's class
+  and text now; one whose own code could not create or cast an object was
+  reported as not deployed. A binary body is base64 instead of mangled text, a
+  redirect is the answer instead of being followed, `headers` has what the
+  handler set, and a body without a method is refused instead of dropped. A
+  handler in an endless loop is named after two minutes, with `backend
+  { action: "restart" }` as the way out.
 - **`abap2ui5-unit` fails on a path that is not there.** A misspelt or renamed
   path beside a good one was left out without a word: its tests did not run and
   the job was green on the other folder's. It is exit 2 now, before anything is
