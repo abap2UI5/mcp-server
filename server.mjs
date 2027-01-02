@@ -59,7 +59,7 @@ import { serverInstructions } from './lib/instructions.mjs';
 import { RESOURCES, RESOURCE_TEMPLATES, GUIDE_CHAPTER_TEMPLATE, readResource } from './lib/resources.mjs';
 import { PROMPTS, getPrompt } from './lib/prompts.mjs';
 import { REMOTE_TOOLS, resourceRepos } from './lib/remote.mjs';
-import { checkStringArgs } from './lib/args.mjs';
+import { checkStringArgs, renamedArgs } from './lib/args.mjs';
 import { backendBuilt, stopBackend, closeBrowser, killChildren } from './lib/runtime.mjs';
 import { toolsWithUi, uiEnabled } from './lib/mcp-app.mjs';
 import { systemConfig, maskedUrl } from './lib/system.mjs';
@@ -203,15 +203,17 @@ async function callTool(req, extra) {
     /* a tool A2UI5_MCP_TOOLS took off the list: refused by name with the way
      * back, never run - the list a client shows the user is what it can call */
     if (!tool && TOOLSET.set && TOOLS.some((t) => t.name === req.params.name)) return toolError(switchedOffMessage(req.params.name, TOOLSET));
-    checkStringArgs(tool, req.params.arguments || {});
-    if (SYSTEM) return await handleSystem(req.params.name, req.params.arguments || {}, { signal: extra && extra.signal });
+    /* class for class_name, source for abap_source: taken as meant, before the check (lib/args.mjs) */
+    const given = renamedArgs(tool, req.params.arguments || {});
+    checkStringArgs(tool, given);
+    if (SYSTEM) return await handleSystem(req.params.name, given, { signal: extra && extra.signal });
     await hydrateRepos(REMOTE_TOOLS[req.params.name]);
     /* `file` instead of the source (lib/source-file.mjs): read here, once, so
      * a handler - and the stages verify_app hands its arguments to - sees the
      * source it always saw. The workspace root is asked only for a relative
      * path the working directory does not hold. */
     const sourceFile = {};
-    let toolArgs = req.params.arguments || {};
+    let toolArgs = given;
     if (FILE_TOOLS[req.params.name] && typeof toolArgs.file === 'string') {
       const bases = [process.cwd()];
       if (!path.isAbsolute(toolArgs.file) && !resolveSourceFile(toolArgs.file, bases)) {
