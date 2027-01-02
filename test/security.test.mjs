@@ -16,6 +16,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { resolvedInside } from '../lib/remote.mjs';
 import { writeNoFollow, writeInside, readInside, OutsideRootError } from '../lib/contain.mjs';
 import { deployFiles } from '../lib/migrate.mjs';
+import { folderObjects } from '../lib/deploy.mjs';
+import { filesOfFolder } from '../lib/playground-link.mjs';
+import { writeTestData } from '../lib/test-data.mjs';
+import { sourceFromFile } from '../lib/source-file.mjs';
+import { saveShots } from '../lib/screenshot.mjs';
+import { handle } from '../lib/handlers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -302,5 +308,88 @@ test('SECURITY.md names exactly the environment the app children are given', asy
   for (const name of named) {
     if (['PORT', 'HOST', 'A2UI5_HOST_BSP_DIRS', 'LC_'].includes(name)) continue; // set by backendEnv, and the LC_* family
     assert.ok(CHILD_ENV_NAMES.includes(name), `SECURITY.md says ${name} reaches the app children; appChildEnv does not pass it`);
+  }
+});
+
+/* A PROJECT is a checkout too: the files the folder tools find by name
+ * beside the ones their walk found (a table's rows, a class' includes), and
+ * the files they write into it. */
+function evilProject() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui5-sec-'));
+  const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true }); fs.writeFileSync(path.join(base, rel), text); };
+  const link = (to, rel) => { fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true }); fs.symlinkSync(path.join(base, to), path.join(base, rel)); };
+  w('home/secret', 'TOP-SECRET-DO-NOT-LEAK for testing');
+  w('project/src/zcl_a.clas.abap', 'CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES z2ui5_if_app.\nENDCLASS.\nCLASS zcl_a IMPLEMENTATION.\nENDCLASS.\n');
+  w('project/src/zt_a.tabl.xml', '<x><DD02V><TABNAME>ZT_A</TABNAME><TABCLASS>TRANSP</TABCLASS></DD02V>'
+    + '<DD03P><FIELDNAME>ID</FIELDNAME><DATATYPE>CHAR</DATATYPE><LENG>000010</LENG></DD03P></x>');
+  return { base, w, link, src: path.join(base, 'project', 'src'), cls: path.join(base, 'project', 'src', 'zcl_a.clas.abap') };
+}
+
+test('the rows of a project that are a link out of it are neither read nor written', () => {
+  for (const shape of ['file', 'folder', 'dangling']) {
+    const { base, w, link, src } = evilProject();
+    try {
+      if (shape === 'file') link('home/secret', 'project/data/zt_a.tabu.json');
+      if (shape === 'folder') {
+        w('home/data/zt_a.tabu.json', 'TOP-SECRET-DO-NOT-LEAK');
+        link('home/data', 'project/data');
+      }
+      if (shape === 'dangling') link('home/created', 'project/data/zt_a.tabu.json');
+      if (shape !== 'dangling') {
+        assert.throws(() => filesOfFolder(src), OutsideRootError, `playground_link: ${shape}`);
+        assert.throws(() => folderObjects(src), OutsideRootError, `deploy_folder: ${shape}`);
+      }
+      assert.throws(() => writeTestData({ dir: src, overwrite: true }), OutsideRootError, `test_data: ${shape}`);
+      assert.ok(!fs.existsSync(path.join(base, 'home', 'created')), 'nothing was created where the link points');
+      assert.match(fs.readFileSync(path.join(base, 'home', 'secret'), 'utf8'), /^TOP-SECRET/);
+      if (shape === 'folder') assert.match(fs.readFileSync(path.join(base, 'home', 'data', 'zt_a.tabu.json'), 'utf8'), /^TOP-SECRET/);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+});
+
+test('the rows of a project whose package folder, or whole folder, is itself a link are still read and written', () => {
+  const { base, link } = evilProject();
+  try {
+    link('project/src', 'other/src');
+    const src = path.join(base, 'other', 'src');
+    assert.equal(writeTestData({ dir: src, rows: 2 }).written.length, 1);
+    assert.ok(filesOfFolder(src).files.some((f) => f.name === 'zt_a.tabu.json'));
+    fs.writeFileSync(path.join(src, 'zt_a.tabu.json'), '[]');
+    assert.deepEqual(writeTestData({ dir: src }).kept, ['zt_a.tabu.json']);
+    // the project as a whole reached through a link, without a data folder yet
+    const next = evilProject();
+    fs.symlinkSync(path.join(next.base, 'project'), path.join(next.base, 'linked'));
+    assert.equal(writeTestData({ dir: path.join(next.base, 'linked', 'src'), rows: 2 }).written.length, 1);
+    fs.rmSync(next.base, { recursive: true, force: true });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('an include beside a class file that is a link to another kind of file is never read', async () => {
+  const { base, link, cls } = evilProject();
+  try {
+    link('home/secret', 'project/src/zcl_a.clas.locals_imp.abap');
+    const r = await handle('playground_link', { abap_source: fs.readFileSync(cls, 'utf8') }, { sourceFile: { path: cls } })
+      .catch((e) => ({ isError: true, content: [{ type: 'text', text: e.message }] }));
+    assert.equal(r.isError, true, 'the link would carry the file');
+    assert.match(r.content[0].text, /is a link to secret, which is not/);
+    link('home/secret', 'project/src/zcl_a.clas.testclasses.abap');
+    assert.throws(() => sourceFromFile('deploy_app', { file: cls }), /is a link to secret, which is not/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('save_to writes no picture through a link in the folder', () => {
+  const { base, link } = evilProject();
+  try {
+    link('home/secret', 'project/shots/zcl_a.png');
+    assert.throws(() => saveShots(path.join(base, 'project', 'shots'), [{ name: 'zcl_a.png', base64: 'AAAA' }]), OutsideRootError);
+    assert.match(fs.readFileSync(path.join(base, 'home', 'secret'), 'utf8'), /^TOP-SECRET/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });

@@ -106,9 +106,14 @@ Worth knowing before assessing a report:
   leaves it - a dangling link included, since writing through one creates
   its target wherever it points - and opened with `O_NOFOLLOW`, so a link
   that appears after the check fails the write instead of redirecting it
-  (`lib/contain.mjs`). Checkouts whose CODE this server runs anyway - the
-  framework (its backend), samples-controls' scripts (`scope_of`, the full
-  build), abap-cloud-gui's converter (imported in-process), app-template's
+  (`lib/contain.mjs`). A project folder is held to the same rule where a
+  tool finds a file by name or writes one: the rows of a table (`data/`)
+  that leave the project are refused, an include beside a class file has to
+  be a `.abap` source by its target's name too, and `save_to`, `test_data`
+  and `flow_record` never write through a link. Checkouts whose CODE this
+  server runs anyway - the framework (its backend), samples-controls'
+  scripts (`scope_of`, the full build), abap-cloud-gui's converter and its
+  `scripts/ui-kit.mjs` (imported in-process), app-template's
   `scripts/check-pin.mjs` - are trusted the way that code is; the link
   checks still apply to what is read from them.
 - **`migrate_report` refuses a report that carries the transpiler's code
