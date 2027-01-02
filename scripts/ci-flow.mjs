@@ -40,7 +40,11 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
-    else if (a === '--flows') out.flows = argv[++i] || null;
+    else if (a === '--flows') {
+      // an empty one fell back to the project's own folder without a word
+      out.flows = argv[++i];
+      if (!out.flows || out.flows.startsWith('--')) throw new Error('--flows needs a folder');
+    }
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out.paths.push(a);

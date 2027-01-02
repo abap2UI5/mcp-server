@@ -286,6 +286,8 @@ test('a flow file is checked before it runs', () => {
   assert.throws(() => parseFlow('{"flowVersion":1,"app":"bad name!","steps":[]}'), /class name/);
   assert.throws(() => parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":{}}'), /steps/);
   assert.throws(() => parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":[],"ignore":[1]}'), /ignore/);
+  // not left to the replay: thrown there it ended the run of every other flow, naming no file
+  assert.throws(() => parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":[],"params":{"a b":1}}', 'x.flow.json'), /^Error: x\.flow\.json: params: 'a b'/);
   assert.equal(parseFlow('{"flowVersion":1,"app":"ZCL_A","steps":[]}').app, 'ZCL_A');
 });
 
@@ -309,6 +311,8 @@ test('abap2ui5-flow: its arguments and its report', () => {
   assert.deepEqual(parseArgs([]), { paths: ['src'], flows: null, json: false });
   assert.deepEqual(parseArgs(['src', 'lib', '--flows', 'f', '--json']), { paths: ['src', 'lib'], flows: 'f', json: true });
   assert.throws(() => parseArgs(['--nope']), /unknown option/);
+  assert.throws(() => parseArgs(['src', '--flows']), /--flows needs a folder/);
+  assert.throws(() => parseArgs(['--flows', '--json']), /--flows needs a folder/);
   const lines = reportLines([
     { file: '/x/a.flow.json', name: 'ok one', ok: true, steps: [{ step: 'start', ok: true }] },
     { file: '/x/b.flow.json', ok: false, steps: [{ step: '2 DETAIL', ok: false, differences: [{ at: 'title', expected: 'a', actual: 'b' }] }] },
